@@ -1,0 +1,44 @@
+name: Android TV packages
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-tv
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Build signed APKs
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ runner.temp }}/tv.jks
+        run: |
+          set -eu
+          test -n "$KEYSTORE_BASE64"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          sh gradlew :app:assembleRelease
+          mkdir -p packages
+          out=app/build/outputs/apk/release
+          version=$(jq -r '.elements[0].versionName' "$out/output-metadata.json")
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then exit 1; fi
+          for abi in arm64-v8a armeabi-v7a universal; do
+            cp "$out/app-$abi-release.apk" "packages/tv-translation-v$version-$abi.apk"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tv-translation-apks
+          path: android-tv/packages/*.apk
+          if-no-files-found: error

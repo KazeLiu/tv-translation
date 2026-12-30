@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>视译直播 · 电视配置</title>
+<style>
+:root{color-scheme:light dark;--bg:#f1f5f9;--panel:white;--ink:#131822;--muted:#536478;--edge:#d9e3ee;--accent:#036997}
+@media(prefers-color-scheme:dark){:root{--bg:#0b0e14;--panel:#131822;--ink:#f8fafc;--muted:#a8bbcf;--edge:#2b3649;--accent:#38bdf8}}
+*{box-sizing:border-box}
+body{margin:auto;padding:26px 18px 112px;max-width:680px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui}
+h1{font-size:25px;margin:0}h2{margin:0;font-size:18px}b,small{color:var(--accent)}
+section,footer{margin-top:18px;border-radius:18px;padding:20px;background:var(--panel);border:1px solid var(--edge)}
+label{display:block;font-size:14px;color:var(--muted);margin-top:14px}
+input,select,button{display:block;width:100%;margin-top:6px;font:inherit;font-size:16px;padding:11px;border:1px solid var(--edge);border-radius:10px;background:var(--bg);color:var(--ink)}
+button{cursor:pointer;color:var(--accent);font-weight:650;margin-top:16px}
+.primary{background:#38bdf8;color:#061627;border:0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid>*{min-width:0}
+footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(644px,100%);padding:12px 18px;border-radius:18px 18px 0 0}
+footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywhere}output:not(:empty){padding:8px 0}
+</style>
+<header><small>TV TRANSLATION</small><h1>视译直播 <b>·</b> 电视配置</h1></header>
+<section id="pair">
+<h2>连接电视</h2>
+<label>电视上的 8 位配对码<input id="pin" inputmode="numeric" maxlength="8" autocomplete="off"></label>
+<button id="connect" class="primary">连接</button><output id="error"></output>
+</section>
+<form hidden>
+<section>
+<h2>直播与节目单</h2>
+<label>直播源<input name="playlist" type="url" placeholder="M3U 或 TVBox 地址"></label>
+<label>节目单<input name="epg" type="url" placeholder="XML 或 XML.GZ 地址"></label>
+<label>User-Agent<input name="ua" required></label>
+<label>缓存小时数<input name="cacheHours" type="number" min="0" max="168" required></label>
+</section>
+<section>
+<h2>实时翻译</h2>
+<label>服务地址<input name="ws" type="url" placeholder="ws://192.168.1.2:18080/ws/translate"></label>
+<label>访问令牌<input name="token" type="password" autocomplete="new-password"></label>
+<label>目标语言<select name="target"><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option><option value="en">English</option><option value="ja">日本語</option><option value="ko">한국어</option></select></label>
+<button type="button" id="probe">检测已保存的服务</button><output id="result"></output>
+</section>
+<section>
+<h2>字幕样式</h2>
+<label>显示顺序<select name="mode"><option value="0">上译下原</option><option value="1">上原下译</option><option value="2">仅译文</option><option value="3">仅原文</option></select></label>
+<div class="grid">
+<label>主字幕字号<input name="size" type="number" min="14" max="44" required></label>
+<label>描边粗细<input name="outline" type="number" min="0" max="5" required></label>
+</div>
+<label>背景不透明度（%）<input name="background" type="range" min="0" max="100"></label>
+</section>
+<section>
+<h2>安装应用</h2>
+<label>最新发行版 API（可选）<input name="releaseApi" type="url" placeholder="GitHub 或 Gitee 的 releases/latest 地址"></label>
+<label>下载代理前缀（可选）<input name="proxy" type="url" placeholder="HTTPS 地址，以 / 结尾"></label>
+<input type="file" accept=".apk" id="apk" aria-label="选择安装包">
+<button type="button" id="send">发送 APK 到电视</button>
+</section>
+<section><details><summary>运行日志</summary><output id="logs" style="white-space:pre-wrap"></output></details></section>
+<footer><button class="primary">保存到电视</button><output id="message" role="status"></output></footer>
+</form>
+<script>
+const el=id=>document.getElementById(id), form=document.querySelector('form')
+el('pin').value=location.hash.slice(1)
+history.replaceState(null,'','/')
+async function api(path,body){
+  const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'X-TV-Pin':el('pin').value},body})
+  const text=await response.text()
+  if(!response.ok) throw Error(text)
+  return text
+}
+function action(out,fn){
+  return async event=>{
+    event?.preventDefault()
+    el(out).textContent='正在处理…'
+    try{el(out).textContent=await fn()}catch(e){el(out).textContent=e.message}
+  }
+}
+el('connect').onclick=action('error',async()=>{
+  const settings=JSON.parse(await api('settings'))
+  el('logs').textContent=settings.logs.join('\n')
+  for(const field of form.elements) if(field.name in settings) field.value=settings[field.name]
+  form.elements.token.placeholder=settings.hasToken?'留空保留，修改地址时需重新填写':'AUTH_TOKEN'
+  el('pair').hidden=true
+  form.hidden=false
+  return ''
+})
+form.onsubmit=action('message',async()=>{
+  const result=await api('settings',JSON.stringify(Object.fromEntries(new FormData(form))))
+  form.elements.token.value=''
+  return result
+})
+el('probe').onclick=action('result',async()=>{
+  const status=JSON.parse(await api('translation/test',''))
+  return status.latency_ms+' ms · 可用语言 '+status.languages.join(' / ')+' · 已加载 '+(status.loaded_models.join(' / ')||'无')
+})
+el('send').onclick=action('message',()=>{
+  const file=el('apk').files[0]
+  if(!file) throw Error('请先选择 APK')
+  return api('upload/apk',file)
+})
+if(el('pin').value) el('connect').click()
+</script>
+</html>
