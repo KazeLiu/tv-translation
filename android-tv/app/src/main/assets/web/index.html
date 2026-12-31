@@ -56,7 +56,11 @@ footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywher
 <label>描边粗细<input name="outline" type="number" min="0" max="5" required></label>
 </div>
 <label>背景不透明度（<span id="bgVal">50</span>%）<input name="background" type="range" min="0" max="100"></label>
-<label>字幕距底部（屏幕高度 %）<input name="captionBottom" type="number" min="5" max="45" required></label>
+<label>字幕对齐位置<select name="captionAlign"><option value="0">底部对齐（向上滚动）</option><option value="1">顶部对齐（向上滚动）</option></select></label>
+<div class="grid">
+<label>距底部（屏幕 %）<input name="captionBottom" type="number" min="5" max="45" required></label>
+<label>距顶部（屏幕 %）<input name="captionTop" type="number" min="5" max="45" required></label>
+</div>
 </section>
 <section>
 <h2>安装应用</h2>

@@ -544,10 +544,24 @@ fun Quick(tv: Tv, s: Settings) {
                     }
                 }
                 item {
-                    Chip("字幕距底部 · ${s.captionBottom}%", onFocus = onActivity) {
+                    val isTop = s.captionAlign == 1
+                    Chip("对齐 · ${if (isTop) "顶部" else "底部"}", onFocus = onActivity) {
                         onActivity()
-                        val next = if (s.captionBottom >= 45) 5 else (s.captionBottom / 5 + 1) * 5
-                        tv.edit { it.copy(captionBottom = next) }
+                        val next = if (isTop) 0 else 1
+                        tv.edit { it.copy(captionAlign = next) }
+                        tv.toast(if (next == 1) "字幕已切换为顶部对齐" else "字幕已切换为底部对齐")
+                        tv.subtitlePreviewTick++
+                    }
+                }
+                item {
+                    val isTop = s.captionAlign == 1
+                    val pct = if (isTop) s.captionTop else s.captionBottom
+                    Chip("${if (isTop) "字幕距顶部" else "字幕距底部"} · $pct%", onFocus = onActivity) {
+                        onActivity()
+                        val next = if (pct >= 45) 5 else (pct / 5 + 1) * 5
+                        tv.edit {
+                            if (isTop) it.copy(captionTop = next) else it.copy(captionBottom = next)
+                        }
                         tv.subtitlePreviewTick++
                     }
                 }
@@ -618,22 +632,45 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
                     ) {
                         when (category) {
                             0 -> {
-                                Box(
+                                Column(
                                     Modifier
                                         .fillMaxWidth()
                                         .clip(CardShape)
                                         .background(Night)
                                         .border(1.dp, Color.White.copy(alpha = 0.08f), CardShape)
-                                        .padding(16.dp),
-                                    contentAlignment = Alignment.Center,
+                                        .padding(14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
+                                    Row(
+                                        Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Label("滚动字幕实时预览", size = 12, color = Muted)
+                                        Badge(
+                                            if (s.captionAlign == 1) "顶部对齐 · 距顶 ${s.captionTop}%"
+                                            else "底部对齐 · 距底 ${s.captionBottom}%",
+                                            color = Cyan,
+                                        )
+                                    }
                                     Caption(
-                                        s,
-                                        Subtitle(
-                                            text = "Good evening, welcome to the live broadcast.",
-                                            translated = "晚上好，欢迎收看实时双语直播。",
-                                            committed = true,
+                                        s = s,
+                                        cues = listOf(
+                                            SubtitleCue(
+                                                segment = 1L,
+                                                text = "Good evening, welcome to the live broadcast.",
+                                                translated = "晚上好，欢迎收看实时双语直播。",
+                                                committed = true,
+                                            ),
+                                            SubtitleCue(
+                                                segment = 2L,
+                                                text = "Captions update live and roll upward smoothly…",
+                                                translated = "新字幕会动态变化，并推动旧字幕向上滚动消失…",
+                                                committed = false,
+                                            ),
                                         ),
+                                        resetKey = "settings-preview",
                                     )
                                 }
 
@@ -781,12 +818,27 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
                                 }
 
                                 SettingRow(
-                                    title = "字幕距屏幕底部",
-                                    subtitle = "默认 25% 以避开新闻底部滚动条，范围 5% ~ 45%",
-                                    value = "${s.captionBottom}%",
+                                    title = "字幕对齐位置",
+                                    subtitle = "支持顶部对齐或底部对齐，均采用动态向上滚动消失效果",
+                                    value = if (s.captionAlign == 1) "顶部对齐" else "底部对齐",
                                 ) {
+                                    tv.edit { it.copy(captionAlign = if (it.captionAlign == 1) 0 else 1) }
+                                }
+
+                                val isTopAlign = s.captionAlign == 1
+                                val edgePct = if (isTopAlign) s.captionTop else s.captionBottom
+                                SettingRow(
+                                    title = if (isTopAlign) "字幕距屏幕顶部" else "字幕距屏幕底部",
+                                    subtitle = if (isTopAlign) {
+                                        "默认 8%，可微调以避开台标或顶部信息栏，范围 5% ~ 45%"
+                                    } else {
+                                        "默认 25% 以避开新闻底部滚动条，范围 5% ~ 45%"
+                                    },
+                                    value = "$edgePct%",
+                                ) {
+                                    val next = if (edgePct >= 45) 5 else (edgePct / 5 + 1) * 5
                                     tv.edit {
-                                        it.copy(captionBottom = if (it.captionBottom >= 45) 5 else (it.captionBottom / 5 + 1) * 5)
+                                        if (isTopAlign) it.copy(captionTop = next) else it.copy(captionBottom = next)
                                     }
                                 }
 

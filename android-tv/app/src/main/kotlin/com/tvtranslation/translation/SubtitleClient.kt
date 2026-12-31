@@ -3,19 +3,27 @@ package com.tvtranslation.translation
 import android.os.SystemClock
 import androidx.media3.common.util.UnstableApi
 import com.tvtranslation.data.NetworkSettings
+import com.tvtranslation.data.Settings
 import com.tvtranslation.player.PcmTap
 import com.tvtranslation.system.Journal
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import com.tvtranslation.data.Settings
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+
+data class SubtitleCue(
+    val segment: Long,
+    val text: String = "",
+    val translated: String = "",
+    val committed: Boolean = false,
+    val updatedAt: Long = 0L,
+)
 
 data class Subtitle(
     val status: String = "连接中",
@@ -27,6 +35,7 @@ data class Subtitle(
     val asr: Long = 0,
     val latency: Long = 0,
     val audioAge: Long = 0,
+    val cues: List<SubtitleCue> = emptyList(),
 )
 
 @UnstableApi
@@ -80,6 +89,78 @@ fun backendUrl(ws: String): HttpUrl? {
     val trimmed = ws.trim()
     if (!trimmed.startsWith("ws://") && !trimmed.startsWith("wss://")) return null
     return ("http" + trimmed.drop(2)).toHttpUrlOrNull()
+}
+
+private const val MAX_RETAINED_CUES = 6
+
+fun upsertCue(
+    cues: List<SubtitleCue>,
+    segment: Long,
+    text: String,
+    incomingTranslated: String,
+    committed: Boolean,
+    now: Long,
+): List<SubtitleCue> {
+    val idx = cues.indexOfFirst { it.segment == segment }
+    if (idx >= 0) {
+        val existing = cues[idx]
+        if (existing.committed && !committed) return cues
+        val mergedTranslated = incomingTranslated.ifEmpty { existing.translated }
+        val updated = existing.copy(
+            text = text.ifEmpty { existing.text },
+            translated = mergedTranslated,
+            committed = existing.committed || committed,
+            updatedAt = now,
+        )
+        return cues.toMutableList().apply { set(idx, updated) }
+    }
+    if (cues.isNotEmpty() && segment < cues.last().segment) return cues
+    val created = SubtitleCue(
+        segment = segment,
+        text = text,
+        translated = incomingTranslated,
+        committed = committed,
+        updatedAt = now,
+    )
+    return (cues + created).takeLast(MAX_RETAINED_CUES)
+}
+
+fun applyCueTranslation(
+    cues: List<SubtitleCue>,
+    segment: Long,
+    translated: String,
+    now: Long,
+): List<SubtitleCue> {
+    if (translated.isEmpty()) return cues
+    val idx = cues.indexOfFirst { it.segment == segment }
+    if (idx < 0) return cues
+    val updated = cues[idx].copy(translated = translated, updatedAt = now)
+    return cues.toMutableList().apply { set(idx, updated) }
+}
+
+fun activeRollingCues(
+    cues: List<SubtitleCue>,
+    now: Long,
+    mode: Int,
+): List<SubtitleCue> {
+    val displayable = cues.filter { cue ->
+        when (mode) {
+            2 -> cue.translated.isNotEmpty()
+            3 -> cue.text.isNotEmpty()
+            else -> cue.text.isNotEmpty() || cue.translated.isNotEmpty()
+        }
+    }
+    if (displayable.isEmpty()) return emptyList()
+    val newestSegment = displayable.last().segment
+    return displayable.filter { cue ->
+        val age = (now - cue.updatedAt).coerceAtLeast(0L)
+        val ttl = when {
+            cue.segment != newestSegment -> 5000L
+            cue.committed -> 6500L
+            else -> 5500L
+        }
+        age <= ttl
+    }
 }
 
 private fun friendlyServerCode(code: String): String = when (code) {
@@ -238,13 +319,10 @@ class SubtitleClient(transport: OkHttpClient) {
                                     .put("target_lang", channel.target)
                                     .put("translation_model", channel.translationModel)
                                     .put("transcribe_only", channel.originalOnly)
-                                    .put("translate_partial", false)
+                                    .put("translate_partial", !channel.originalOnly)
                                 if (!socket.send(command.toString())) return@collectLatest
                                 coroutineScope {
                                     val audio = launch(Dispatchers.Default) { channel.tap.pump(socket, id) }
-                                    var committed: Subtitle? = null
-                                    var hold: Job? = null
-                                    var pending: Subtitle? = null
                                     for (raw in messages) {
                                         val event = try { JSONObject(raw) } catch (_: JSONException) { continue }
                                         if (event.optLong("generation") != id || broadcast.value !== channel) continue
@@ -259,62 +337,55 @@ class SubtitleClient(transport: OkHttpClient) {
                                             }
                                             "subtitle.partial", "subtitle.commit" -> {
                                                 val isCommit = event.optString("type") == "subtitle.commit"
-                                                if (segment < prev.segment || (!isCommit && segment == committed?.segment)) continue
                                                 val rawErr = event.optString("translation_error")
                                                     .takeIf { it.isNotEmpty() && it != "null" }
                                                 val status = rawErr?.let(::friendlyServerCode) ?: "识别中"
+                                                val incomingText = event.optString("text")
+                                                    .takeUnless { it == "null" }
+                                                    .orEmpty()
                                                 val incomingTranslated = event.optString("translated")
                                                     .takeUnless { it == "null" }
                                                     .orEmpty()
-                                                val translatedText = when {
-                                                    incomingTranslated.isNotEmpty() -> incomingTranslated
-                                                    prev.segment == segment -> prev.translated
-                                                    else -> ""
-                                                }
-                                                val line = prev.copy(
-                                                    text = event.optString("text"),
+                                                val nextCues = upsertCue(
+                                                    cues = prev.cues,
                                                     segment = segment,
+                                                    text = incomingText,
+                                                    incomingTranslated = incomingTranslated,
                                                     committed = isCommit,
-                                                    translated = translatedText,
-                                                    status = status,
-                                                    asr = event.optLong("asr_ms"),
-                                                    latency = event.optLong("translate_ms").takeIf { it > 0 } ?: if (prev.segment == segment) prev.latency else 0L,
-                                                    audioAge = (now - event.optLong("pts_ms", now)).coerceAtLeast(0),
+                                                    now = now,
                                                 )
-                                                if (isCommit) {
-                                                    hold?.cancel()
-                                                    pending = null
-                                                    committed = line
-                                                } else if (hold?.isActive == true) {
-                                                    pending = line
-                                                    continue
-                                                }
-                                                line
+                                                val latestCue = nextCues.lastOrNull()
+                                                prev.copy(
+                                                    text = latestCue?.text.orEmpty(),
+                                                    segment = latestCue?.segment ?: prev.segment,
+                                                    committed = latestCue?.committed ?: isCommit,
+                                                    translated = latestCue?.translated.orEmpty(),
+                                                    status = status,
+                                                    asr = event.optLong("asr_ms").takeIf { it > 0 } ?: prev.asr,
+                                                    latency = event.optLong("translate_ms").takeIf { it > 0 }
+                                                        ?: if (prev.segment == segment) prev.latency else 0L,
+                                                    audioAge = (now - event.optLong("pts_ms", now)).coerceAtLeast(0),
+                                                    cues = nextCues,
+                                                )
                                             }
                                             "subtitle.translated" -> {
                                                 if (channel.originalOnly) continue
-                                                val original = committed?.takeIf { it.segment == segment } ?: continue
-                                                val translated = event.optString("translated").takeUnless { it == "null" }.orEmpty()
-                                                if (translated == original.text) {
-                                                    if (prev.segment > segment) continue
-                                                } else {
-                                                    // Keep the newest draft during the reading interval, even if speech stops.
-                                                    pending = prev.takeIf { it.segment > segment }
-                                                    hold = launch {
-                                                        delay(1400)
-                                                        pending?.let { subtitle.value = it }
-                                                        pending = null
-                                                    }
-                                                }
-                                                original.copy(
-                                                    translated = translated,
-                                                    latency = event.optLong("translate_ms"),
+                                                val translated = event.optString("translated")
+                                                    .takeUnless { it == "null" }
+                                                    .orEmpty()
+                                                val nextCues = applyCueTranslation(prev.cues, segment, translated, now)
+                                                if (nextCues === prev.cues) continue
+                                                val latestCue = nextCues.lastOrNull()
+                                                prev.copy(
+                                                    text = latestCue?.text ?: prev.text,
+                                                    translated = latestCue?.translated ?: translated,
+                                                    latency = event.optLong("translate_ms").takeIf { it > 0 } ?: prev.latency,
                                                     status = "识别中",
+                                                    cues = nextCues,
                                                 )
                                             }
                                             "error" -> {
                                                 if (!event.has("segment_id")) {
-                                                    hold?.cancel()
                                                     audio.cancel()
                                                 }
                                                 prev.copy(status = friendlyServerCode(event.optString("code")))

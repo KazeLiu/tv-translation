@@ -2,10 +2,17 @@ package com.tvtranslation
 
 import androidx.media3.common.C
 import com.tvtranslation.data.NetworkSettings
+import com.tvtranslation.data.Settings
 import com.tvtranslation.data.playlist
 import com.tvtranslation.player.PcmResampler
+import com.tvtranslation.translation.SubtitleCue
+import com.tvtranslation.translation.activeRollingCues
+import com.tvtranslation.translation.applyCueTranslation
 import com.tvtranslation.translation.backendUrl
 import com.tvtranslation.translation.languageLabel
+import com.tvtranslation.translation.upsertCue
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -103,5 +110,51 @@ class AndroidClientTest {
         assertNull(backendUrl("http://192.168.1.2:18080/ws/translate"))
         assertEquals("日语", languageLabel("ja"))
         assertEquals("简体中文", languageLabel("zh-CN"))
+    }
+
+    @Test
+    fun rollingCueQueueMutatesBackfillsAndExpiresInOrder() {
+        var cues = emptyList<SubtitleCue>()
+        // Partial mutates in-place without losing draft translation
+        cues = upsertCue(cues, segment = 1, text = "Hello", incomingTranslated = "", committed = false, now = 1000)
+        cues = upsertCue(cues, segment = 1, text = "Hello world", incomingTranslated = "你好世界", committed = false, now = 1500)
+        cues = upsertCue(cues, segment = 1, text = "Hello world today", incomingTranslated = "", committed = false, now = 2000)
+        assertEquals(1, cues.size)
+        assertEquals("Hello world today", cues[0].text)
+        assertEquals("你好世界", cues[0].translated)
+
+        // Commit finalizes cue 1, then cue 2 starts streaming below it
+        cues = upsertCue(cues, segment = 1, text = "Hello world today.", incomingTranslated = "", committed = true, now = 2500)
+        cues = upsertCue(cues, segment = 2, text = "Next sentence", incomingTranslated = "", committed = false, now = 3000)
+        assertEquals(2, cues.size)
+
+        // Stale partial for already committed segment 1 must not downgrade it
+        cues = upsertCue(cues, segment = 1, text = "Hello", incomingTranslated = "", committed = false, now = 3100)
+        assertTrue(cues[0].committed)
+        assertEquals("Hello world today.", cues[0].text)
+
+        // Late final translation for segment 1 updates in place without disrupting segment 2
+        cues = applyCueTranslation(cues, segment = 1, translated = "今天的你好世界。", now = 3500)
+        assertEquals("今天的你好世界。", cues[0].translated)
+        assertEquals("Next sentence", cues[1].text)
+
+        // Mode 2 (translated only) filters out cue 2 until it has a translation
+        val translatedOnly = activeRollingCues(cues, now = 4000, mode = 2)
+        assertEquals(1, translatedOnly.size)
+        assertEquals(1L, translatedOnly[0].segment)
+
+        // Bilingual mode keeps both cues while fresh; older cue expires before newer cue
+        assertEquals(2, activeRollingCues(cues, now = 7000, mode = 0).size)
+        val afterOlderExpires = activeRollingCues(cues, now = 8600, mode = 0)
+        // Cue 1 updated at 3500 (age 5100 > 5000) expires; Cue 2 updated at 3000 (age 5600 > 5500 draft TTL) also expires
+        assertEquals(0, afterOlderExpires.size)
+
+        // Verify alignment settings round-trip cleanly with defaults
+        val codec = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val saved = Settings(captionAlign = 1, captionTop = 10, captionBottom = 30)
+        val decoded = codec.decodeFromString<Settings>(codec.encodeToString(saved))
+        assertEquals(1, decoded.captionAlign)
+        assertEquals(10, decoded.captionTop)
+        assertEquals(30, decoded.captionBottom)
     }
 }

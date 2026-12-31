@@ -91,7 +91,9 @@ class Remote(private val activity: Activity) {
             token = optString("token").ifEmpty { if (ws == old.ws) old.token else "" },
             mode = optInt("mode", old.mode).coerceIn(0, 3),
             size = optInt("size", old.size).coerceIn(14, 44),
+            captionAlign = optInt("captionAlign", old.captionAlign).coerceIn(0, 1),
             captionBottom = optInt("captionBottom", old.captionBottom).coerceIn(5, 45),
+            captionTop = optInt("captionTop", old.captionTop).coerceIn(5, 45),
             background = optInt("background", old.background).coerceIn(0, 100),
             outline = optInt("outline", old.outline).coerceIn(0, 5),
             cacheHours = optInt("cacheHours", old.cacheHours).coerceIn(0, 168))
@@ -164,7 +166,8 @@ class Remote(private val activity: Activity) {
                         .put("ua", s.ua).put("ws", s.ws).put("hasToken", s.token.isNotEmpty())
                         .put("target", s.target).put("mode", s.mode).put("size", s.size)
                         .put("translationModel", s.translationModel)
-                        .put("captionBottom", s.captionBottom)
+                        .put("captionAlign", s.captionAlign)
+                        .put("captionBottom", s.captionBottom).put("captionTop", s.captionTop)
                         .put("background", s.background).put("outline", s.outline).put("cacheHours", s.cacheHours)
                     call.respondText(body.toString(), ContentType.Application.Json)
                 }

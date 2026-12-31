@@ -1,10 +1,14 @@
 package com.tvtranslation.ui
 
 import android.graphics.Bitmap
+import android.os.SystemClock
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.*
@@ -33,6 +37,8 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.tvtranslation.data.*
 import com.tvtranslation.translation.Subtitle
+import com.tvtranslation.translation.SubtitleCue
+import com.tvtranslation.translation.activeRollingCues
 import com.tvtranslation.translation.languageLabel
 import kotlinx.coroutines.delay
 import java.time.Instant
@@ -385,52 +391,318 @@ fun Timeline(programme: Programme, now: Long) {
     }
 }
 
+private class RollEntry<T>(
+    val id: Any,
+    initialItem: T,
+    val state: MutableTransitionState<Boolean>,
+) {
+    var item by mutableStateOf(initialItem)
+}
+
 @Composable
-fun Caption(s: Settings, sub: Subtitle) {
-    val alpha by animateFloatAsState(if (sub.committed) 1f else 0.88f, tween(150), label = "subtitle")
-    val lines = when (s.mode) {
-        0 -> listOf(sub.translated to true, sub.text to false)
-        1 -> listOf(sub.text to false, sub.translated to true)
-        2 -> listOf(sub.translated to true)
-        else -> listOf(sub.text to true)
-    }.filter { it.first.isNotEmpty() }
-    if (lines.isEmpty()) return
-    val measurer = rememberTextMeasurer()
-    Column(
-        Modifier
-            .alpha(alpha)
-            .background(Color.Black.copy(alpha = s.background / 100f), RoundedCornerShape(10.dp))
-            .padding(horizontal = 16.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        for ((text, main) in lines) {
-            val style = TextStyle(
-                fontSize = (if (main) s.size else (s.size * 18 / 26).coerceAtLeast(12)).sp,
-                textAlign = TextAlign.Center,
-                fontWeight = if (main) FontWeight.SemiBold else FontWeight.Normal,
-                fontStyle = if (sub.committed || sub.lang.startsWith("zh")) FontStyle.Normal else FontStyle.Italic,
-            )
-            BoxWithConstraints {
-                val visible = if (constraints.hasBoundedWidth && constraints.maxWidth > 0) {
-                    val layout = measurer.measure(
-                        text = text,
-                        style = style,
-                        constraints = Constraints(maxWidth = constraints.maxWidth),
+private fun <T> RollUpColumn(
+    items: List<T>,
+    resetKey: Any,
+    key: (T) -> Any,
+    modifier: Modifier = Modifier,
+    itemContent: @Composable (T) -> Unit,
+) {
+    val entries = remember(resetKey) { mutableStateListOf<RollEntry<T>>() }
+
+    SideEffect {
+        val activeIds = HashSet<Any>(items.size)
+        for (item in items) activeIds.add(key(item))
+
+        for (entry in entries) {
+            if (entry.id !in activeIds) {
+                entry.state.targetState = false
+            }
+        }
+        for (item in items) {
+            val id = key(item)
+            val existing = entries.firstOrNull { it.id == id }
+            if (existing != null) {
+                existing.item = item
+                existing.state.targetState = true
+            } else {
+                entries.add(
+                    RollEntry(
+                        id = id,
+                        initialItem = item,
+                        state = MutableTransitionState(false).apply { targetState = true },
                     )
-                    if (layout.lineCount <= 2) text else text.substring(layout.getLineStart(layout.lineCount - 2))
-                } else text
-                if (s.outline > 0) {
-                    Text(
-                        visible,
-                        color = Color.Black,
-                        maxLines = 2,
-                        style = style.copy(drawStyle = Stroke(width = s.outline.toFloat() * 2)),
-                    )
-                }
-                Text(visible, color = if (main) Snow else Subtle, maxLines = 2, style = style)
+                )
             }
         }
     }
+
+    val idleExitedIds = entries.filter { !it.state.targetState && it.state.isIdle }.map { it.id }
+    LaunchedEffect(idleExitedIds) {
+        if (idleExitedIds.isNotEmpty()) {
+            entries.removeAll { it.id in idleExitedIds && !it.state.targetState && it.state.isIdle }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .clipToBounds()
+            .animateContentSize(animationSpec = tween(220, easing = FastOutSlowInEasing)),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        for (entry in entries) {
+            key(entry.id) {
+                AnimatedVisibility(
+                    visibleState = entry.state,
+                    enter = fadeIn(tween(180)) +
+                        slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 2 } +
+                        expandVertically(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.Bottom),
+                    exit = fadeOut(tween(240)) +
+                        slideOutVertically(tween(260, easing = FastOutSlowInEasing)) { -it } +
+                        shrinkVertically(tween(260, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top),
+                ) {
+                    itemContent(entry.item)
+                }
+            }
+        }
+    }
+}
+
+private data class RollingVisualLine(
+    val id: String,
+    val text: String,
+    val committed: Boolean,
+    val isLatest: Boolean,
+)
+
+@Composable
+private fun OutlinedSubtitleText(
+    text: String,
+    color: Color,
+    outline: Int,
+    style: TextStyle,
+    maxLines: Int = 1,
+) {
+    Box(contentAlignment = Alignment.Center) {
+        if (outline > 0) {
+            Text(
+                text = text,
+                color = Color.Black,
+                maxLines = maxLines,
+                style = style.copy(drawStyle = Stroke(width = outline.toFloat() * 2f)),
+            )
+        }
+        Text(
+            text = text,
+            color = color,
+            maxLines = maxLines,
+            style = style,
+        )
+    }
+}
+
+@Composable
+fun Caption(
+    s: Settings,
+    cues: List<SubtitleCue>,
+    lang: String = "",
+    resetKey: Any = Unit,
+) {
+    val measurer = rememberTextMeasurer()
+    val singleTrack = s.mode == 2 || s.mode == 3
+    val nonItalicLang = lang.startsWith("zh") || s.mode == 2
+
+    BoxWithConstraints(contentAlignment = Alignment.Center) {
+        val maxTextPx = (constraints.maxWidth - 36).coerceAtLeast(1)
+        val hasBounded = constraints.hasBoundedWidth && constraints.maxWidth > 40
+
+        if (singleTrack) {
+            val baseStyle = TextStyle(
+                fontSize = s.size.sp,
+                textAlign = TextAlign.Center,
+                fontWeight = FontWeight.SemiBold,
+            )
+            val visualLines = buildList {
+                val latestSeg = cues.lastOrNull()?.segment ?: -1L
+                for (cue in cues) {
+                    val content = if (s.mode == 2) cue.translated else cue.text
+                    if (content.isEmpty()) continue
+                    val style = baseStyle.copy(
+                        fontStyle = if (cue.committed || nonItalicLang) FontStyle.Normal else FontStyle.Italic,
+                    )
+                    if (hasBounded) {
+                        val layout = measurer.measure(
+                            text = content,
+                            style = style,
+                            constraints = Constraints(maxWidth = maxTextPx),
+                        )
+                        for (lineIdx in 0 until layout.lineCount) {
+                            val start = layout.getLineStart(lineIdx)
+                            val end = layout.getLineEnd(lineIdx, visibleEnd = true)
+                            val piece = content.substring(start, end).trimEnd()
+                            if (piece.isNotEmpty()) {
+                                add(
+                                    RollingVisualLine(
+                                        id = "${cue.segment}:$lineIdx",
+                                        text = piece,
+                                        committed = cue.committed,
+                                        isLatest = cue.segment == latestSeg,
+                                    )
+                                )
+                            }
+                        }
+                    } else {
+                        add(
+                            RollingVisualLine(
+                                id = "${cue.segment}:0",
+                                text = content,
+                                committed = cue.committed,
+                                isLatest = cue.segment == latestSeg,
+                            )
+                        )
+                    }
+                }
+            }.takeLast(3)
+
+            AnimatedVisibility(
+                visible = visualLines.isNotEmpty(),
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(260)),
+            ) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = s.background / 100f))
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    RollUpColumn(
+                        items = visualLines,
+                        resetKey = resetKey,
+                        key = { it.id },
+                    ) { line ->
+                        val lineAlpha by animateFloatAsState(
+                            targetValue = when {
+                                line.isLatest && line.committed -> 1f
+                                line.isLatest -> 0.92f
+                                else -> 0.78f
+                            },
+                            animationSpec = tween(200),
+                            label = "lineAlpha",
+                        )
+                        val lineStyle = baseStyle.copy(
+                            fontStyle = if (line.committed || nonItalicLang) FontStyle.Normal else FontStyle.Italic,
+                        )
+                        Box(Modifier.alpha(lineAlpha).padding(vertical = 1.dp)) {
+                            OutlinedSubtitleText(
+                                text = line.text,
+                                color = Snow,
+                                outline = s.outline,
+                                style = lineStyle,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            val visibleCues = cues.takeLast(2)
+            val latestSeg = visibleCues.lastOrNull()?.segment ?: -1L
+            AnimatedVisibility(
+                visible = visibleCues.isNotEmpty(),
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(260)),
+            ) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black.copy(alpha = s.background / 100f))
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    RollUpColumn(
+                        items = visibleCues,
+                        resetKey = resetKey,
+                        key = { it.segment },
+                    ) { cue ->
+                        val isLatest = cue.segment == latestSeg
+                        val cueAlpha by animateFloatAsState(
+                            targetValue = when {
+                                isLatest && cue.committed -> 1f
+                                isLatest -> 0.92f
+                                else -> 0.72f
+                            },
+                            animationSpec = tween(200),
+                            label = "cueAlpha",
+                        )
+                        val tracks = when (s.mode) {
+                            0 -> listOf(cue.translated to true, cue.text to false)
+                            else -> listOf(cue.text to false, cue.translated to true)
+                        }.filter { it.first.isNotEmpty() }
+
+                        Column(
+                            Modifier
+                                .alpha(cueAlpha)
+                                .padding(vertical = if (visibleCues.size > 1) 3.dp else 1.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            for ((text, main) in tracks) {
+                                val style = TextStyle(
+                                    fontSize = (if (main) s.size else (s.size * 18 / 26).coerceAtLeast(12)).sp,
+                                    textAlign = TextAlign.Center,
+                                    fontWeight = if (main) FontWeight.SemiBold else FontWeight.Normal,
+                                    fontStyle = if (cue.committed || main || lang.startsWith("zh")) {
+                                        FontStyle.Normal
+                                    } else {
+                                        FontStyle.Italic
+                                    },
+                                )
+                                val trimmed = if (hasBounded) {
+                                    val layout = measurer.measure(
+                                        text = text,
+                                        style = style,
+                                        constraints = Constraints(maxWidth = maxTextPx),
+                                    )
+                                    val limit = if (isLatest) 2 else 1
+                                    if (layout.lineCount <= limit) text
+                                    else text.substring(layout.getLineStart(layout.lineCount - limit))
+                                } else text
+
+                                OutlinedSubtitleText(
+                                    text = trimmed,
+                                    color = if (main) Snow else Subtle,
+                                    outline = s.outline,
+                                    style = style,
+                                    maxLines = if (isLatest) 2 else 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun Caption(s: Settings, sub: Subtitle, resetKey: Any = Unit) {
+    val fallbackCues = remember(sub.segment, sub.text, sub.translated, sub.committed, sub.cues) {
+        if (sub.cues.isNotEmpty()) {
+            sub.cues
+        } else if (sub.text.isNotEmpty() || sub.translated.isNotEmpty()) {
+            listOf(
+                SubtitleCue(
+                    segment = sub.segment.coerceAtLeast(1L),
+                    text = sub.text,
+                    translated = sub.translated,
+                    committed = sub.committed,
+                    updatedAt = SystemClock.elapsedRealtime(),
+                )
+            )
+        } else {
+            emptyList()
+        }
+    }
+    Caption(s = s, cues = fallbackCues, lang = sub.lang, resetKey = resetKey)
 }
 
 @Composable
@@ -472,23 +744,25 @@ fun ToastOverlay(message: String, tick: Int) {
 
 @Composable
 fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
-    var showLiveSubtitle by remember { mutableStateOf(false) }
     var showPreviewSample by remember { mutableStateOf(false) }
     var showBuffering by remember { mutableStateOf(false) }
+    var captionClock by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
 
-    LaunchedEffect(subtitle?.segment, subtitle?.text, subtitle?.translated, subtitle?.committed) {
-        val hasContent = !subtitle?.text.isNullOrEmpty() || !subtitle?.translated.isNullOrEmpty()
-        showLiveSubtitle = hasContent
-        if (hasContent) {
-            delay(if (subtitle?.committed == true) 6000L else 4500L)
-            showLiveSubtitle = false
+    val rawCues = subtitle?.cues.orEmpty()
+    LaunchedEffect(rawCues) {
+        if (rawCues.isEmpty()) return@LaunchedEffect
+        while (true) {
+            val now = SystemClock.elapsedRealtime()
+            captionClock = now
+            if (activeRollingCues(rawCues, now, s.mode).isEmpty()) break
+            delay(350)
         }
     }
 
     LaunchedEffect(tv.subtitlePreviewTick) {
         if (tv.subtitlePreviewTick == 0) return@LaunchedEffect
         showPreviewSample = true
-        delay(3500)
+        delay(3800)
         showPreviewSample = false
     }
 
@@ -501,33 +775,81 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
         }
     }
 
-    val activeSubtitle = when {
-        showLiveSubtitle && subtitle != null -> subtitle
-        showPreviewSample && tv.panel == Panel.Quick -> Subtitle(
-            text = "Live subtitle position preview.",
-            translated = "实时字幕位置预览（距底部 ${s.captionBottom}%）",
-            committed = true,
-            lang = "zh",
+    val liveCues = remember(rawCues, captionClock, s.mode) {
+        activeRollingCues(rawCues, captionClock, s.mode)
+    }
+
+    val previewCues = remember(s.captionAlign, s.captionTop, s.captionBottom) {
+        val alignLabel = if (s.captionAlign == 1) "顶部对齐 · 距顶 ${s.captionTop}%" else "底部对齐 · 距底 ${s.captionBottom}%"
+        listOf(
+            SubtitleCue(
+                segment = 1001L,
+                text = "Previous line rolls up smoothly.",
+                translated = "上一句字幕会随新内容平滑向上滚动",
+                committed = true,
+                updatedAt = 0L,
+            ),
+            SubtitleCue(
+                segment = 1002L,
+                text = "Live caption position preview.",
+                translated = "当前字幕预览（$alignLabel）",
+                committed = false,
+                updatedAt = 0L,
+            ),
         )
-        else -> null
+    }
+
+    val displayCues = when {
+        liveCues.isNotEmpty() -> liveCues
+        showPreviewSample && tv.panel == Panel.Quick -> previewCues
+        else -> emptyList()
     }
 
     val allowSubtitle = tv.panel == Panel.None || tv.panel == Panel.Quick
-    if (activeSubtitle != null && allowSubtitle) {
-        val effectiveBottom = when {
-            tv.panel == Panel.Quick -> maxOf(s.captionBottom, 28)
-            tv.banner -> maxOf(s.captionBottom, 26)
-            else -> s.captionBottom
-        }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .fillMaxHeight((1f - effectiveBottom / 100f).coerceIn(0.45f, 0.95f))
-                .padding(horizontal = 28.dp),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
-            Box(Modifier.fillMaxWidth(0.92f), contentAlignment = Alignment.Center) {
-                Caption(s, activeSubtitle)
+    if (allowSubtitle) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val screenH = maxHeight
+            val isTop = s.captionAlign == 1
+            if (isTop) {
+                val effectiveTopPct = if (s.debug) maxOf(s.captionTop, 10) else s.captionTop
+                val topPad = screenH * (effectiveTopPct / 100f)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(top = topPad, start = 48.dp, end = 48.dp),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    Box(Modifier.fillMaxWidth(0.92f), contentAlignment = Alignment.TopCenter) {
+                        Caption(
+                            s = s,
+                            cues = displayCues,
+                            lang = subtitle?.lang.orEmpty(),
+                            resetKey = station.key,
+                        )
+                    }
+                }
+            } else {
+                val effectiveBottomPct = when {
+                    tv.panel == Panel.Quick -> maxOf(s.captionBottom, 28)
+                    tv.banner -> maxOf(s.captionBottom, 26)
+                    else -> s.captionBottom
+                }
+                val bottomPad = screenH * (effectiveBottomPct / 100f)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(bottom = bottomPad, start = 28.dp, end = 28.dp),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Box(Modifier.fillMaxWidth(0.92f), contentAlignment = Alignment.BottomCenter) {
+                        Caption(
+                            s = s,
+                            cues = displayCues,
+                            lang = subtitle?.lang.orEmpty(),
+                            resetKey = station.key,
+                        )
+                    }
+                }
             }
         }
     }

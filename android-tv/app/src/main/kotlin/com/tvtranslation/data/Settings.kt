@@ -35,7 +35,9 @@ data class Settings(
     val translationModel: String = "auto",
     val mode: Int = 0,
     val size: Int = 26,
+    val captionAlign: Int = 0, // 0 = 底部对齐, 1 = 顶部对齐
     val captionBottom: Int = 25,
+    val captionTop: Int = 8,
     val background: Int = 50,
     val outline: Int = 2,
     val cacheHours: Int = 12,
