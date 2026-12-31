@@ -2,7 +2,9 @@ use crate::{config::Config, protocol::TranslationModel};
 use ct2rs_sys::{ComputeType, Device, TranslationOptions, Translator};
 use opencc_fmmseg::{DictionaryMaxlength, OpenCC};
 use sentencepiece::SentencePieceProcessor;
+use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::{fs, path::{Path, PathBuf}, sync::{Arc, OnceLock}};
 use tokio::sync::{Semaphore, oneshot};
 
@@ -11,6 +13,36 @@ const OPUS: &str = "opus-en-zh";
 
 type Failure = &'static str;
 type LoadError = Box<dyn std::error::Error>;
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Glossary {
+    #[serde(default)]
+    sentences: BTreeMap<String, String>,
+    #[serde(default)]
+    terms: Vec<Term>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Term {
+    source: String,
+    from: String,
+    to: String,
+}
+
+impl Glossary {
+    fn load(dir: &Path) -> Result<Self, LoadError> {
+        let path = dir.join("en-zh.json");
+        if !path.try_exists()? { return Ok(Self::default()); }
+        let g: Self = serde_json::from_slice(&fs::read(path)?)?;
+        if g.sentences.iter().any(|(k, v)| k.trim().is_empty() || v.trim().is_empty())
+            || g.terms.iter().any(|t| [t.source.as_str(), &t.from, &t.to].iter().any(|s| s.trim().is_empty())) {
+            return Err("empty glossary entry".into());
+        }
+        Ok(g)
+    }
+}
 
 struct Package {
     path: PathBuf,
@@ -38,6 +70,7 @@ pub struct Catalog {
     pub languages: Vec<String>,
     slot: Arc<Semaphore>,
     threads: usize,
+    glossary: Result<Glossary, Failure>,
 }
 
 fn read_languages(path: &Path) -> Result<Vec<String>, LoadError> {
@@ -72,7 +105,11 @@ impl Catalog {
             languages.sort();
             languages.dedup();
         }
-        Self { opus, multi, languages, slot: Arc::new(Semaphore::new(1)), threads: config.translation_threads }
+        let glossary = Glossary::load(&config.dir).map_err(|error| {
+            eprintln!("Cannot read en-zh.json: {error}");
+            "translation_glossary_invalid"
+        });
+        Self { opus, multi, languages, slot: Arc::new(Semaphore::new(1)), threads: config.translation_threads, glossary }
     }
 
     pub fn health(&self) -> Value {
@@ -80,6 +117,8 @@ impl Catalog {
             .any(|pkg| matches!(pkg.model.get(), Some(Ok(_))));
         json!({
             "provider": "local", "loaded": loaded, "threads": self.threads,
+            "glossary_error": self.glossary.as_ref().err(),
+            "glossary_entries": self.glossary.as_ref().ok().map(|g| g.sentences.len() + g.terms.len()),
             "models": {"opus":self.opus.as_ref().map(Package::status),
                        "m2m100":self.multi.as_ref().map(Package::status)},
         })
@@ -132,8 +171,22 @@ impl Catalog {
                     })
                 }).as_ref().map_err(|code| *code)?;
                 if tx.is_closed() { return Err("cancelled"); }
-                let translated = if source == dest { text } else {
-                    model.decode(&source, &dest, &text, || tx.is_closed())?
+                let glossary = catalog.glossary.as_ref().ok()
+                    .filter(|_| source == "en" && dest == "zh");
+                let translated = if source == dest {
+                    text
+                } else if let Some(fixed) = glossary.and_then(|g| g.sentences.get(text.trim())) {
+                    fixed.clone()
+                } else {
+                    let mut output = model.decode(&source, &dest, &text, || tx.is_closed())?;
+                    if let Some(g) = glossary {
+                        for term in &g.terms {
+                            if text.contains(&term.source) && output.contains(&term.from) {
+                                output = output.replace(&term.from, &term.to);
+                            }
+                        }
+                    }
+                    output
                 };
                 Ok(match dest.as_str() {
                     "zh" if traditional => model.chinese.s2tw(&translated, false),

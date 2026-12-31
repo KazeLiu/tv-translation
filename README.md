@@ -76,6 +76,21 @@ docker compose --env-file docker/.env -f docker/docker-compose.yml up -d --build
 - 翻译按句进行。支持的语言取自模型词表，中文译文按 `zh-CN` 或 `zh-TW` 转换字形。粤语 `yue` 可听写，当前翻译包没有对应的独立语言标记，跨语言翻译会报告 `translation_language_unsupported`。
 - 本地跨语言翻译优先采用识别器的自然句界。连续播报超过约 4 秒后尝试在停顿处分段，6 秒后缩短停顿要求，约 9 秒强制收句，可能在词中间切开。新定稿会取代尚未完成的旧句。草稿翻译只在客户端请求 `translate_partial` 时启用，使用 TinyASR 二次解码的前缀。当前电视客户端默认只请求定稿翻译。
 
+### 英译中整句与术语
+
+可选配置文件为 `docker/models/en-zh.json`，UTF-8 编码。重启服务后生效。以下示例适用于本地英译中，其他语向和外部服务不读取这些规则。
+
+```json
+{
+  "sentences": {"Good morning, everyone.": "大家早上好。"},
+  "terms": [
+    {"source": "BBC World Service", "from": "英国广播公司世界服务公司", "to": "BBC 国际广播电台"}
+  ]
+}
+```
+
+整句匹配去除首尾空白，区分大小写和标点。命中时直接使用指定译文。否则按顺序修正术语，原文包含 `source` 且译文包含 `from` 时替换为 `to`，最后再转换简繁。可通过 `/healthz` 的 `translation.glossary_entries` 核对条数。文件格式有误时 `glossary_error` 会提示，仍可正常推理。
+
 ### 不连接电视单独试译
 
 以下接口使用 `Authorization: Bearer <AUTH_TOKEN>`。PowerShell 示例从当前进程的 `AUTH_TOKEN` 环境变量读取令牌，Docker 的 `.env` 文件不会自动设置该变量。
