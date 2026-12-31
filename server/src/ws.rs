@@ -75,7 +75,7 @@ impl Active {
         let (input, audio) = broadcast::channel(64);
         let (output, notices) = mpsc::channel(32);
         jobs.try_send(Stream {
-            translation_languages: app.translator.languages().to_vec(),
+            translation_sources: app.translator.sources(Some(&channel)),
             channel: channel.clone(), metrics: app.metrics.clone(), input: audio, output,
         }).ok()?;
         let (lines, queue) = mpsc::channel(8);

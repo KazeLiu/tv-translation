@@ -2,9 +2,9 @@
 
 在 Android TV 上看直播，给没有字幕的节目加上实时字幕。可以给中文新闻配普通话听写字幕，也可以把外语节目翻译成中文，原文和译文一起看。
 
-电视通过 Media3 播放你自己的直播源。启用字幕后，播放器把已经解码的声音发送给局域网里的 Rust 服务，后端无需再次连接直播源。默认由 TinyASR 听写、M2M100 在同一进程内用 CPU 翻译。模型下载后两步均可离线运行，无需翻译 API 密钥、Python 或显卡直通。
+电视通过 Media3 播放你自己的直播源。启用字幕后，播放器把已经解码的声音发送给局域网里的 Rust 服务，后端无需再次连接直播源。TinyASR 听写，英译中优先用 OPUS-MT 专项包，通用 M2M100 可选装。下载模型后可在同一进程内离线运行，无需翻译 API 密钥、Python 或显卡直通。
 
-**开发进度**　此前已在 MuMu 上用 CCTV-13 验证直播取音、普通话听写和字幕显示。内置翻译版本的镜像构建、实际译文、延迟和长时间播放稳定性待验证。
+**开发进度**　此前已在 MuMu 上用 CCTV-13 验证直播取音、普通话听写和字幕显示。Windows 原生 Release 已用英文合成语音验证 WebSocket 识别与英译中。Docker 镜像、电视外语直播和长时间播放稳定性待验证。
 
 ## 选择使用方式
 
@@ -12,7 +12,7 @@
 | --- | --- |
 | 看直播、收藏频道、查看节目单 | Android TV 客户端和自己的 M3U 或 TVBox 订阅，节目单可选 |
 | 给普通话节目加中文字幕 | 再部署识别服务，下载 `zh` 模型，无需翻译 API 密钥 |
-| 看外语节目和双语字幕 | 下载对应源语言的听写模型和一份共用的翻译模型 |
+| 看英语节目和双语字幕 | 下载英语听写包 `en` 和翻译包 `en-zh` |
 
 仓库不提供频道列表、直播源或模型权重。只看直播可以直接跳到 [Android TV](#android-tv)。
 
@@ -48,29 +48,30 @@ curl -fsS http://127.0.0.1:18080/healthz
 if (!(Test-Path docker/.env)) { Copy-Item docker/.env.example docker/.env }
 ```
 
-编辑 `docker/.env`，设置私密的 `AUTH_TOKEN`。预热语言可填 `PRELOAD_LANGS=ja,en,ko`，也可以留空。确认 `TRANSLATOR_PROVIDER=local`，然后执行以下命令。
+编辑 `docker/.env`，设置私密的 `AUTH_TOKEN`。预热语言填 `PRELOAD_LANGS=en` 或留空。确认 `TRANSLATOR_PROVIDER=local`，然后执行以下命令。
 
 ```powershell
-docker compose --env-file docker/.env -f docker/docker-compose.yml run --rm --build download-models ja en ko zh translation
+docker compose --env-file docker/.env -f docker/docker-compose.yml run --rm --build download-models en en-zh
 docker compose --env-file docker/.env -f docker/docker-compose.yml up -d --build
 Invoke-RestMethod http://127.0.0.1:18080/healthz | ConvertTo-Json -Depth 4
 ```
 
-下载容器只在手动运行时写入 `docker/models`，服务容器以只读方式挂载该目录。看到 `translation.loaded` 为 `true` 后，在电视端设置源语言（日、英、韩或自动），目标选 `zh-CN`，字幕样式选双语或译文。仅原文模式跳过翻译。
+下载容器只在手动运行时写入 `docker/models`，服务容器以只读方式挂载该目录。确认 `translation.models.opus` 为 `installed` 或 `loaded`。电视端源语言选英语，目标选简体中文，字幕样式选双语或译文。仅原文模式跳过翻译。首次请求才加载权重，加载后同一进程复用。未安装的包显示为 `null`。
 
 ### Linux / WSL 或已有听写服务
 
-下载所需的识别包，并用 `translation` 指定翻译包。已有对应语音模型时可以单独执行 `sh docker/scripts/download-models.sh translation`。
+下载所需的识别包和翻译包。已有英语听写包时可以单独执行 `sh docker/scripts/download-models.sh en-zh`。
 
 ```sh
-sh docker/scripts/download-models.sh ja en ko translation
+sh docker/scripts/download-models.sh en en-zh
 docker compose --env-file docker/.env -f docker/docker-compose.yml up -d --build --force-recreate
 ```
 
 ### 配置和行为
 
-- 翻译包为 [M2M100 418M 的 CTranslate2 INT8 转换版](https://huggingface.co/mydubber-org/m2m100-418M-ct2-int8/tree/71ff251591f41fa743595db5577a144460d77296)，文件共约 496 MB。脚本校验 SHA-256。已存在的文件校验失败时会停止，请核对报错文件后移走损坏的副本再下载。
-- 服务启动时从 `/models/m2m100-418m-int8` 加载一份常驻权重，所有频道共享。默认 `TRANSLATOR_THREADS=2`，同时执行一次推理。`TRANSLATOR_TIMEOUT_MS=4000` 包含等待推理的时间。超时、缺少模型或加载失败时保留原文，不自动请求外部服务。
+- `en-zh` 下载 [OPUS-MT 英译中 INT8](https://huggingface.co/sankity/opus-mt-en-zh-ct2-int8)，约 82.5 MB，保存在 `/models/opus-en-zh`。仅英译中时不用下载通用包。英语识别权重包含俄、乌语，共用一个 TinyASR 文件。
+- `translation` 单独下载 [M2M100 418M INT8](https://huggingface.co/mydubber-org/m2m100-418M-ct2-int8/tree/71ff251591f41fa743595db5577a144460d77296)，约 496 MB。脚本校验 SHA-256。已有文件校验失败时会停止，请核对报错文件后移走损坏的副本再下载。
+- `channel.switch` 和试译 POST 可传 `translation_model`。省略或 `auto` 时，英语到中文优先选已安装的专项包，否则查找通用包。指定 `opus` 或 `m2m100` 时严格使用该包。只会加载服务器本地文件，不触发网络下载。默认 `TRANSLATOR_THREADS=2`，同时执行一次推理。`TRANSLATOR_TIMEOUT_MS=4000` 包含等待和冷加载时间。超时、缺少模型或加载失败时保留原文，不请求外部服务。
 - Rust 服务通过本地绑定调用 CTranslate2 和 SentencePiece。Dockerfile 已包含编译环境。直接编译服务源码时，需准备 CMake 3.24 或更高版本、C++17 编译器和 OpenMP 运行库。
 - 翻译按句进行。支持的语言取自模型词表，中文译文按 `zh-CN` 或 `zh-TW` 转换字形。粤语 `yue` 可听写，当前翻译包没有对应的独立语言标记，跨语言翻译会报告 `translation_language_unsupported`。
 - 本地跨语言翻译优先采用识别器的自然句界。连续播报超过约 4 秒后尝试在停顿处分段，6 秒后缩短停顿要求，约 9 秒强制收句，可能在词中间切开。新定稿会取代尚未完成的旧句。草稿翻译只在客户端请求 `translate_partial` 时启用，使用 TinyASR 二次解码的前缀。当前电视客户端默认只请求定稿翻译。
@@ -88,7 +89,7 @@ $body = @{ source_lang = 'en'; target_lang = 'zh-CN'; text = 'The next train arr
 Invoke-RestMethod "$api/test" -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
 ```
 
-`live_sources` 是已安装的识别语言与本地翻译语言的交集，`model_languages` 是翻译模型的基础语种。试译需明确指定源语言，文本最多 4096 字节，响应含 `translated` 和 `translate_ms`。同语种直接返回原文，检查翻译时请用不同的源语言和目标语言。
+`live_sources` 是能用于翻译的已安装识别语种，`model_languages` 是已安装翻译模型涉及的语种，不代表任意方向都可翻译。试译需明确指定源语言，文本最多 4096 字节，响应含 `translated` 和 `translate_ms`。同语种直接返回原文，检查翻译时请用不同的源语言和目标语言。
 
 ### 已有外部翻译配置的迁移
 

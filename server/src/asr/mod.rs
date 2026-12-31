@@ -30,7 +30,7 @@ pub enum Notice {
 
 pub struct Stream {
     pub channel: Arc<Channel>,
-    pub translation_languages: Vec<String>,
+    pub translation_sources: Vec<String>,
     pub metrics: Arc<Metrics>,
     pub input: Receiver<Frame>,
     pub output: Sender<Notice>,
@@ -136,10 +136,7 @@ impl Stream {
         };
         let mut session = new_session()?;
         let source = lang.split('-').next().unwrap_or_default();
-        let target = channel.target_lang.split('-').next().unwrap_or_default();
-        let translating = !channel.transcribe_only && source != target
-            && self.translation_languages.iter().any(|s| s == source)
-            && self.translation_languages.iter().any(|s| s == target);
+        let translating = !channel.transcribe_only && self.translation_sources.iter().any(|s| s == source);
         let mut window = (chinese || translating).then(SpeechWindow::new);
         let mut segment = 1;
         loop {

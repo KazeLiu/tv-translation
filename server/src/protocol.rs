@@ -8,6 +8,15 @@ pub enum Control {
     Switch(Channel),
 }
 
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TranslationModel {
+    #[default]
+    Auto,
+    Opus,
+    M2m100,
+}
+
 #[derive(Deserialize)]
 pub struct Channel {
     pub generation: u32,
@@ -16,6 +25,8 @@ pub struct Channel {
     pub epg_title: String,
     pub source_lang: String,
     pub target_lang: String,
+    #[serde(default)]
+    pub translation_model: TranslationModel,
     #[serde(default)]
     pub transcribe_only: bool,
     #[serde(default)]

@@ -26,7 +26,7 @@ services:
     environment:
       AUTH_TOKEN: ${AUTH_TOKEN:?Set AUTH_TOKEN in docker/.env}
       MODELS_DIR: /models
-      PRELOAD_LANGS: ${PRELOAD_LANGS-ja,en,ko}
+      PRELOAD_LANGS: ${PRELOAD_LANGS-}
       MAX_LOADED_MODELS: ${MAX_LOADED_MODELS:-4}
       MAX_SESSIONS: ${MAX_SESSIONS:-4}
       ASR_THREADS_PER_MODEL: ${ASR_THREADS_PER_MODEL:-2}

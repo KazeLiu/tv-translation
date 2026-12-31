@@ -47,8 +47,9 @@ async fn translation_languages(State(app): State<Arc<App>>, headers: HeaderMap)
 {
     authorize(&app, &headers)?;
     let languages = app.translator.languages();
-    let sources: Vec<_> = app.models.languages().into_iter()
-        .filter(|source| languages.iter().any(|s| s == *source))
+    let installed = app.models.languages();
+    let sources: Vec<_> = app.translator.sources(None).into_iter()
+        .filter(|source| installed.contains(&source.as_str()))
         .collect();
     Ok(Json(json!({"live_sources": sources, "model_languages": languages})))
 }
@@ -57,6 +58,8 @@ async fn translation_languages(State(app): State<Arc<App>>, headers: HeaderMap)
 struct Preview {
     source_lang: String,
     target_lang: String,
+    #[serde(default)]
+    translation_model: protocol::TranslationModel,
     text: String,
     #[serde(default)]
     channel_name: String,
@@ -70,6 +73,7 @@ async fn preview(State(app): State<Arc<App>>, headers: HeaderMap, Json(input): J
     authorize(&app, &headers).map_err(|status| (status, Json(json!({"error":"unauthorized"}))))?;
     let channel = protocol::Channel {
         generation: 0, source_lang: input.source_lang, target_lang: input.target_lang,
+        translation_model: input.translation_model,
         channel_name: input.channel_name, epg_title: input.epg_title,
         transcribe_only: false, translate_partial: false,
     };

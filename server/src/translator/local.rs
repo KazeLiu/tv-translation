@@ -1,21 +1,46 @@
-use crate::config::Config;
+use crate::{config::Config, protocol::TranslationModel};
 use ct2rs_sys::{ComputeType, Device, TranslationOptions, Translator};
 use opencc_fmmseg::{DictionaryMaxlength, OpenCC};
 use sentencepiece::SentencePieceProcessor;
-use std::{fs, path::Path, sync::Arc};
+use serde_json::{json, Value};
+use std::{fs, path::{Path, PathBuf}, sync::{Arc, OnceLock}};
 use tokio::sync::{Semaphore, oneshot};
 
-pub const NAME: &str = "m2m100-418m-int8";
+const MULTI: &str = "m2m100-418m-int8";
+const OPUS: &str = "opus-en-zh";
 
-pub struct Model {
-    translator: Translator,
-    tokenizer: SentencePieceProcessor,
-    chinese: OpenCC,
-    pub languages: Vec<String>,
-    slot: Arc<Semaphore>,
+type Failure = &'static str;
+type LoadError = Box<dyn std::error::Error>;
+
+struct Package {
+    path: PathBuf,
+    model: OnceLock<Result<Model, Failure>>,
 }
 
-fn load(path: &Path, threads: usize) -> Result<Model, Box<dyn std::error::Error>> {
+impl Package {
+    fn at(root: &Path, name: &str) -> Option<Self> {
+        let path = root.join(name);
+        path.is_dir().then(|| Self { path, model: OnceLock::new() })
+    }
+
+    fn status(&self) -> Value {
+        match self.model.get() {
+            None => json!("installed"),
+            Some(Ok(_)) => json!("loaded"),
+            Some(Err(code)) => json!(code),
+        }
+    }
+}
+
+pub struct Catalog {
+    opus: Option<Package>,
+    multi: Option<Package>,
+    pub languages: Vec<String>,
+    slot: Arc<Semaphore>,
+    threads: usize,
+}
+
+fn read_languages(path: &Path) -> Result<Vec<String>, LoadError> {
     let vocab: Vec<String> = serde_json::from_slice(&fs::read(path.join("shared_vocabulary.json"))?)?;
     let languages: Vec<_> = vocab.iter()
         .filter_map(|s| s.strip_prefix("__")?.strip_suffix("__"))
@@ -25,106 +50,150 @@ fn load(path: &Path, threads: usize) -> Result<Model, Box<dyn std::error::Error>
     if !languages.iter().any(|lang| lang == "zh") {
         return Err("missing M2M100 Chinese language token".into());
     }
-    drop(vocab);
-    let tokenizer = SentencePieceProcessor::open(path.join("sentencepiece.bpe.model"))?;
-    let translator = Translator::new(path, &ct2rs_sys::Config {
-        device: Device::CPU,
-        compute_type: ComputeType::INT8,
-        num_threads_per_replica: threads,
-        ..Default::default()
-    })?;
-    let mut chinese = OpenCC::from_dictionary(DictionaryMaxlength::new()?);
-    chinese.set_parallel(false);
-    Ok(Model {
-        translator, tokenizer, languages, chinese,
-        slot: Arc::new(Semaphore::new(1)),
-    })
+    Ok(languages)
 }
 
-pub fn init(config: &Config) -> Result<Arc<Model>, &'static str> {
-    let path = config.dir.join(NAME);
-    if !path.exists() {
-        return Err("translation_model_missing");
-    }
-    load(&path, config.translation_threads).map(Arc::new).map_err(|error| {
-        eprintln!("Cannot load {}: {error}", path.display());
-        "translation_model_load_failed"
-    })
-}
-
-impl Model {
-    fn language<'a>(&self, locale: &'a str) -> Result<&'a str, &'static str> {
-        let base = locale.split_once('-').map_or(locale, |(lang, _)| lang);
-        if self.languages.iter().any(|lang| lang == base) {
-            Ok(base)
-        } else {
-            Err("translation_language_unsupported")
+impl Catalog {
+    pub fn new(config: &Config) -> Self {
+        let opus = Package::at(&config.dir, OPUS);
+        let multi = Package::at(&config.dir, MULTI);
+        let mut languages = Vec::new();
+        if let Some(pkg) = &multi {
+            match read_languages(&pkg.path) {
+                Ok(langs) => languages = langs,
+                Err(error) => {
+                    eprintln!("Cannot read {MULTI}: {error}");
+                    let _ = pkg.model.set(Err("translation_model_load_failed"));
+                }
+            }
         }
+        if opus.is_some() {
+            languages.extend(["en".to_owned(), "zh".to_owned()]);
+            languages.sort();
+            languages.dedup();
+        }
+        Self { opus, multi, languages, slot: Arc::new(Semaphore::new(1)), threads: config.translation_threads }
     }
 
-    pub async fn translate(self: &Arc<Self>, source: &str, target: &str, text: &str)
-        -> Result<String, &'static str>
+    pub fn health(&self) -> Value {
+        let loaded = [&self.opus, &self.multi].into_iter().flatten()
+            .any(|pkg| matches!(pkg.model.get(), Some(Ok(_))));
+        json!({
+            "provider": "local", "loaded": loaded, "threads": self.threads,
+            "models": {"opus":self.opus.as_ref().map(Package::status),
+                       "m2m100":self.multi.as_ref().map(Package::status)},
+        })
+    }
+
+    pub fn supports(&self, preference: TranslationModel, source: &str, dest: &str) -> bool {
+        self.select(preference, source, dest).is_ok()
+    }
+
+    fn select(&self, preference: TranslationModel, source: &str, dest: &str)
+        -> Result<(&Package, bool), Failure>
     {
-        let source = self.language(source)?.to_owned();
-        let dest = self.language(target)?.to_owned();
+        let pair = source == "en" && dest == "zh";
+        let opus = match preference {
+            TranslationModel::Auto => pair && self.opus.is_some(),
+            TranslationModel::Opus if !pair => return Err("translation_language_unsupported"),
+            TranslationModel::Opus => true,
+            TranslationModel::M2m100 => false,
+        };
+        let package = if opus { &self.opus } else { &self.multi };
+        let package = package.as_ref().ok_or("translation_model_missing")?;
+        if let Some(Err(code)) = package.model.get() {
+            return Err(*code);
+        }
+        if !self.languages.iter().any(|s| s == source) || !self.languages.iter().any(|s| s == dest) {
+            return Err("translation_language_unsupported");
+        }
+        Ok((package, opus))
+    }
+
+    pub async fn translate(self: &Arc<Self>, preference: TranslationModel, source: &str, target: &str, text: &str)
+        -> Result<String, Failure>
+    {
+        let source = source.split('-').next().unwrap_or_default().to_owned();
+        let dest = target.split('-').next().unwrap_or_default().to_owned();
         let traditional = matches!(target, "zh-TW" | "zh-Hant" | "zh-HK");
         let text = text.to_owned();
-        let model = self.clone();
-        // Keep the slot until native inference exits, even if the client has switched channels.
+        let catalog = self.clone();
         let slot = self.slot.clone().acquire_owned().await.map_err(|_| "translation_unavailable")?;
-        let (tx, rx) = oneshot::channel::<Result<String, &'static str>>();
+        let (tx, rx) = oneshot::channel::<Result<String, Failure>>();
         tokio::task::spawn_blocking(move || {
+            // Keep the slot until native inference exits, even if the channel switches.
             let _slot = slot;
-            if tx.is_closed() {
-                return;
-            }
-            let result = if source == dest {
-                Ok(text)
-            } else {
-                model.decode(&source, &dest, &text, || tx.is_closed())
-            };
-            let _ = tx.send(result.map(|s| match dest.as_str() {
-                "zh" if traditional => model.chinese.s2tw(&s, false),
-                "zh" => model.chinese.tw2s(&s, false),
-                _ => s,
-            }));
+            if tx.is_closed() { return; }
+            let result = catalog.select(preference, &source, &dest).and_then(|(pkg, opus)| {
+                let model = pkg.model.get_or_init(|| {
+                    Model::load(&pkg.path, catalog.threads, opus).map_err(|error| {
+                        eprintln!("Cannot load {}: {error}", pkg.path.display());
+                        "translation_model_load_failed"
+                    })
+                }).as_ref().map_err(|code| *code)?;
+                if tx.is_closed() { return Err("cancelled"); }
+                let translated = if source == dest { text } else {
+                    model.decode(&source, &dest, &text, || tx.is_closed())?
+                };
+                Ok(match dest.as_str() {
+                    "zh" if traditional => model.chinese.s2tw(&translated, false),
+                    "zh" => model.chinese.tw2s(&translated, false),
+                    _ => translated,
+                })
+            });
+            let _ = tx.send(result);
         });
         rx.await.map_err(|_| "translation_worker_failed")?
     }
+}
+
+struct Model {
+    translator: Translator,
+    tokenizer: SentencePieceProcessor,
+    target: Option<SentencePieceProcessor>,
+    chinese: OpenCC,
+}
+
+impl Model {
+    fn load(path: &Path, threads: usize, opus: bool) -> Result<Self, LoadError> {
+        let tokenizer = SentencePieceProcessor::open(path.join(if opus { "source.spm" } else { "sentencepiece.bpe.model" }))?;
+        let target = if opus { Some(SentencePieceProcessor::open(path.join("target.spm"))?) } else { None };
+        let translator = Translator::new(path, &ct2rs_sys::Config {
+            device: Device::CPU,
+            compute_type: ComputeType::INT8,
+            num_threads_per_replica: threads,
+            ..Default::default()
+        })?;
+        let mut chinese = OpenCC::from_dictionary(DictionaryMaxlength::new()?);
+        chinese.set_parallel(false);
+        Ok(Self { translator, tokenizer, target, chinese })
+    }
 
     fn decode(&self, source: &str, dest: &str, text: &str, cancelled: impl Fn() -> bool + Send)
-        -> Result<String, &'static str>
+        -> Result<String, Failure>
     {
         let pieces = self.tokenizer.encode(text).map_err(|_| "translation_encode_failed")?;
-        if pieces.len() > 1022 {
-            return Err("translation_input_too_long");
-        }
-        let mut input = vec![format!("__{source}__")];
+        let opus = self.target.is_some();
+        let limit = if opus { 512 } else { 1024 };
+        if pieces.len() + 2 > limit { return Err("translation_input_too_long"); }
+        let mut input = vec![if opus { ">>cmn_Hans<<".to_owned() } else { format!("__{source}__") }];
         input.extend(pieces.into_iter().map(|p| p.piece));
         input.push("</s>".to_owned());
-        let prefix = format!("__{dest}__");
-        // Greedy decoding allows the per-token callback to stop obsolete subtitles.
+        let prefix = if opus { vec![] } else { vec![format!("__{dest}__")] };
         let options = TranslationOptions {
-            beam_size: 1,
-            disable_unk: true,
-            ..TranslationOptions::default()
+            beam_size: 1, disable_unk: true, ..TranslationOptions::default()
         };
         let results = self.translator.translate_batch_with_target_prefix(
-            &[input], &[vec![&prefix]], &options, Some(&mut move |_| cancelled()),
+            &[input], std::slice::from_ref(&prefix), &options, Some(&mut move |_| cancelled()),
         ).map_err(|_| "translation_inference_failed")?;
         let output = results.first().and_then(|r| r.output()).ok_or("empty_translation")?;
-        let tokens = output.strip_prefix(&[prefix]).ok_or("invalid_translation_response")?;
-        if output.len() >= options.max_decoding_length {
-            return Err("translation_output_too_long");
-        }
-        if tokens.is_empty() {
-            return Err("empty_translation");
-        }
-        let translated = self.tokenizer.decode_pieces(tokens).map_err(|_| "translation_decode_failed")?;
+        if output.len() >= options.max_decoding_length { return Err("translation_output_too_long"); }
+        let tokens = output.strip_prefix(prefix.as_slice()).ok_or("invalid_translation_response")?;
+        if tokens.is_empty() { return Err("empty_translation"); }
+        let translated = self.target.as_ref().unwrap_or(&self.tokenizer).decode_pieces(tokens)
+            .map_err(|_| "translation_decode_failed")?;
         let translated = translated.trim();
-        if translated.is_empty() {
-            return Err("empty_translation");
-        }
+        if translated.is_empty() { return Err("empty_translation"); }
         Ok(translated.to_owned())
     }
 }

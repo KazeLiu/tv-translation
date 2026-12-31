@@ -41,6 +41,8 @@ SOFTWARE.
 
 ## 本地翻译
 
+- 英译中使用 [Helsinki-NLP/opus-mt-en-zh](https://huggingface.co/Helsinki-NLP/opus-mt-en-zh) 的 [sankity INT8 转换包](https://huggingface.co/sankity/opus-mt-en-zh-ct2-int8/tree/c0e4249e268c25d78771f0e9784665c7f03c94f3)。权重和分词文件由使用者单独下载，来源及授权声明见模型页。
+
 - [M2M100 418M](https://huggingface.co/facebook/m2m100_418M) 的 [INT8 转换包](https://huggingface.co/mydubber-org/m2m100-418M-ct2-int8/tree/71ff251591f41fa743595db5577a144460d77296) 来自 mydubber-org。下载脚本同时获取该版本的 [LICENSE](https://huggingface.co/mydubber-org/m2m100-418M-ct2-int8/blob/71ff251591f41fa743595db5577a144460d77296/LICENSE)，仓库和服务镜像不附带权重。
 - 本地推理使用 [CTranslate2](https://github.com/OpenNMT/CTranslate2)、[ct2rs-sys](https://github.com/jkawamoto/ctranslate2-rs)、[SentencePiece](https://github.com/google/sentencepiece) 及其 [Rust 绑定](https://crates.io/crates/sentencepiece)，中文字形转换使用 [opencc-fmmseg](https://crates.io/crates/opencc-fmmseg) 的内置词典。
 

@@ -18,7 +18,7 @@ pub struct Line {
 type History = VecDeque<(String, String)>;
 
 enum Backend {
-    Local(Result<Arc<local::Model>, &'static str>),
+    Local(Arc<local::Catalog>),
     OpenAi(OpenAi),
 }
 
@@ -36,7 +36,7 @@ pub struct Engine {
 impl Engine {
     pub fn new(config: &Config) -> Result<Self, Box<dyn std::error::Error>> {
         let backend = if config.provider == "local" {
-            Backend::Local(local::init(config))
+            Backend::Local(Arc::new(local::Catalog::new(config)))
         } else {
             Backend::OpenAi(OpenAi::new(config)?)
         };
@@ -51,17 +51,30 @@ impl Engine {
 
     pub fn languages(&self) -> &[String] {
         match &self.backend {
-            Backend::Local(Ok(model)) => &model.languages,
+            Backend::Local(catalog) => &catalog.languages,
             _ => &[],
         }
     }
 
+    pub fn sources(&self, channel: Option<&Channel>) -> Vec<String> {
+        let Backend::Local(catalog) = &self.backend else { return Vec::new() };
+        let mut sources = Vec::new();
+        for lang in self.languages() {
+            let supported = match channel {
+                Some(ch) => {
+                    let target = ch.target_lang.split('-').next().unwrap_or_default();
+                    lang != target && catalog.supports(ch.translation_model, lang, target)
+                }
+                None => catalog.supports(Default::default(), lang, if lang == "zh" { "en" } else { "zh" }),
+            };
+            if supported { sources.push(lang.clone()); }
+        }
+        sources
+    }
+
     pub fn health(&self) -> Value {
         match &self.backend {
-            Backend::Local(model) => json!({
-                "provider": "local",
-                "loaded": model.is_ok(), "error": model.as_ref().err(),
-            }),
+            Backend::Local(catalog) => catalog.health(),
             Backend::OpenAi(_) => json!({"provider":"openai_compat"}),
         }
     }
@@ -71,7 +84,6 @@ impl Engine {
         state["timeout_ms"] = json!(self.timeout.as_millis());
         match &self.backend {
             Backend::Local(_) => {
-                state["model"] = json!(local::NAME);
                 state["device"] = json!("cpu");
                 state["languages"] = json!(self.languages());
             }
@@ -86,9 +98,8 @@ impl Engine {
         let start = Instant::now();
         let result = timeout(self.timeout, async {
             match &self.backend {
-                Backend::Local(Ok(model)) =>
-                    model.translate(&line.source, &channel.target_lang, &line.text).await,
-                Backend::Local(Err(code)) => Err(*code),
+                Backend::Local(catalog) =>
+                    catalog.translate(channel.translation_model, &line.source, &channel.target_lang, &line.text).await,
                 Backend::OpenAi(api) => api.translate(channel, history, line).await,
             }
         }).await.unwrap_or(Err("translation_timeout"));
