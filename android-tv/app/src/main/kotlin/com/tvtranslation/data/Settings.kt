@@ -9,8 +9,14 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
-val http = OkHttpClient()
+val http = OkHttpClient.Builder()
+    .connectTimeout(15, TimeUnit.SECONDS)
+    .readTimeout(30, TimeUnit.SECONDS)
+    .writeTimeout(15, TimeUnit.SECONDS)
+    .build()
+
 val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 private val Context.store by preferencesDataStore("tv")
 private val key = stringPreferencesKey("settings")
@@ -55,7 +61,10 @@ data class Settings(
     val font: Int = 100,
 )
 
-private fun decode(raw: String?) = raw?.let { json.decodeFromString<Settings>(it) } ?: Settings()
+private fun decode(raw: String?) = raw?.let {
+    runCatching { json.decodeFromString<Settings>(it) }.getOrNull()
+} ?: Settings()
+
 val Context.settings get() = store.data.map { decode(it[key]) }
 
 suspend fun Context.save(change: (Settings) -> Settings) {

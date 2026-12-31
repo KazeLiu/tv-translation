@@ -40,12 +40,24 @@ class Remote(private val activity: Activity) {
 
     fun address(): String? {
         val cm = activity.getSystemService(Activity.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val addresses = if (Build.VERSION.SDK_INT >= 23) {
+        val activeAddresses = if (Build.VERSION.SDK_INT >= 23) {
             cm.getLinkProperties(cm.activeNetwork)?.linkAddresses?.map { it.address }.orEmpty()
-        } else {
-            NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }
-        }
-        val host = addresses.firstOrNull { it is Inet4Address && !it.isLoopbackAddress } ?: return null
+        } else emptyList()
+        val lanInterfaces = runCatching {
+            NetworkInterface.getNetworkInterfaces().toList()
+                .filter { it.isUp && !it.isLoopback && !it.isVirtual && !it.name.startsWith("tun") && !it.name.startsWith("ppp") }
+                .sortedBy { iface ->
+                    when {
+                        iface.name.startsWith("wlan") || iface.name.startsWith("eth") -> 0
+                        iface.name.startsWith("en") -> 1
+                        else -> 2
+                    }
+                }
+                .flatMap { it.inetAddresses.toList() }
+        }.getOrDefault(emptyList())
+        val candidates = (lanInterfaces + activeAddresses).filterIsInstance<Inet4Address>()
+            .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+        val host = candidates.firstOrNull { it.isSiteLocalAddress } ?: candidates.firstOrNull() ?: return null
         return "http://${host.hostAddress}:10481"
     }
 
@@ -170,23 +182,34 @@ class Remote(private val activity: Activity) {
                 }
                 post("/translation/test") {
                     val settings = activity.settings.first()
-                    val url = backendUrl(settings.ws)
+                    val bodyText = call.receiveText()
+                    val override = runCatching { if (bodyText.isBlank()) null else JSONObject(bodyText) }.getOrNull()
+                    val ws = override?.optString("ws")?.trim()?.takeIf { it.isNotEmpty() } ?: settings.ws
+                    val globalProxy = override?.optString("globalProxy")?.trim()
+                    val network = try {
+                        if (globalProxy != null) NetworkSettings(globalProxy = globalProxy, githubProxy = settings.network.githubProxy)
+                        else settings.network
+                    } catch (e: IllegalArgumentException) {
+                        call.respondText(e.message ?: "代理地址格式错误", status = HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    val url = backendUrl(ws)
                     if (url == null) {
-                        call.respondText("请先保存服务地址", status = HttpStatusCode.BadRequest)
+                        call.respondText("请先填写有效的 ws:// 或 wss:// 服务地址", status = HttpStatusCode.BadRequest)
                         return@post
                     }
                     val request = Request.Builder().url(url.newBuilder().encodedPath("/healthz").query(null).build()).build()
                     val start = SystemClock.elapsedRealtime()
                     try {
                         val result = withContext(Dispatchers.IO) {
-                            settings.network.transport.newCall(request).execute().use {
-                                if (!it.isSuccessful) throw IOException()
+                            network.transport.newCall(request).execute().use {
+                                if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
                                 JSONObject(it.body!!.string()).put("latency_ms", SystemClock.elapsedRealtime() - start)
                             }
                         }
                         call.respondText(result.toString(), ContentType.Application.Json)
-                    } catch (_: IOException) {
-                        call.respondText("无法连接服务", status = HttpStatusCode.BadGateway)
+                    } catch (e: IOException) {
+                        call.respondText("无法连接服务：${e.message ?: "网络异常"}", status = HttpStatusCode.BadGateway)
                     } catch (_: JSONException) {
                         call.respondText("服务响应无效", status = HttpStatusCode.BadGateway)
                     }

@@ -80,4 +80,6 @@ dependencies {
     val decoder = file("libs/lib-decoder-ffmpeg-release.aar")
     if (decoder.exists()) implementation(files(decoder))
     else implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.8.0+1")
+
+    testImplementation("junit:junit:4.13.2")
 }

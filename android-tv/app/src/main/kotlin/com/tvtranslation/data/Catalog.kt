@@ -1,23 +1,31 @@
 package com.tvtranslation.data
 
 import android.content.Context
-import android.net.Uri
 import android.util.Xml
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.net.URI
 import java.security.MessageDigest
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.zip.GZIPInputStream
 
-data class Route(val url: String, val headers: Map<String, String>) {
-    val host: String = Uri.parse(url).host.orEmpty()
+private fun extractScheme(url: String): String? =
+    runCatching { URI(url).scheme?.lowercase() }.getOrNull()
+        ?: url.substringBefore("://", "").takeIf { "://" in url }?.lowercase()
+
+private fun extractHost(url: String): String =
+    runCatching { URI(url).host.orEmpty() }.getOrDefault("")
+        .ifBlank { url.substringAfter("://", "").substringBefore('/').substringBefore('?').substringBefore(':') }
+
+data class Route(val url: String, val headers: Map<String, String> = emptyMap()) {
+    val host: String = extractHost(url)
 }
 
 data class Station(
@@ -58,7 +66,10 @@ fun playlist(stream: InputStream, simplify: Boolean): List<Station> {
                 if (value.isNotBlank() && value.all { it.code in 32..126 }) headers[header] = value
             }
             line.startsWith('#') || line.isBlank() -> return@forEachLine
-            line.contains("#genre#") -> group = line.replace('，', ',').substringBefore(',').trim()
+            line.contains("#genre#") -> {
+                val candidate = line.replace('，', ',').substringBefore(',').trim()
+                if (candidate.isNotEmpty()) group = candidate
+            }
             else -> {
                 val tvBox = pending.isBlank()
                 val entry = if (tvBox) line.replace('，', ',') else line
@@ -68,7 +79,7 @@ fun playlist(stream: InputStream, simplify: Boolean): List<Station> {
                 val key = "$category/$name"
                 if (name.isNotBlank() && (!simplify || name.startsWith("CCTV", true) || name.endsWith("卫视"))) {
                     for (url in urls.map(String::trim)) {
-                        if (Uri.parse(url).scheme?.lowercase() !in listOf("http", "https", "rtsp")) continue
+                        if (extractScheme(url) !in listOf("http", "https", "rtsp")) continue
                         val list = routes.getOrPut(key) { mutableListOf() }
                         val route = Route(url, headers.toMap())
                         if (route.host.isBlank() || route in list) continue
@@ -85,7 +96,7 @@ fun playlist(stream: InputStream, simplify: Boolean): List<Station> {
             }
         }
     }
-    if (channels.isEmpty()) throw IOException("没有可播放频道")
+    if (channels.isEmpty()) throw IOException("未解析到可播放频道")
     return channels.values.toList()
 }
 
@@ -160,12 +171,13 @@ fun <T> Context.catalog(url: String, settings: Settings, kind: String, parse: (I
         it.reset()
         if (gz) GZIPInputStream(it).use(parse) else parse(it)
     }
-    if (file.isFile && System.currentTimeMillis() - file.lastModified() in 0L until settings.cacheHours * 3600000L) {
-        return read(file)
+    if (file.isFile && settings.cacheHours > 0 &&
+        System.currentTimeMillis() - file.lastModified() in 0L until settings.cacheHours * 3600000L) {
+        runCatching { return read(file) }.onFailure { file.delete() }
     }
     val tmp = File.createTempFile("new", ".part", folder)
     try {
-        val original = url.toHttpUrl()
+        val original = url.toHttpUrlOrNull() ?: throw IOException("地址格式无效")
         val fileUrl = if (original.host == "github.com" && original.pathSegments.size >= 5 &&
             original.pathSegments[2] in listOf("blob", "raw")) {
             original.newBuilder().host("raw.githubusercontent.com").removePathSegment(2).build()
@@ -173,7 +185,8 @@ fun <T> Context.catalog(url: String, settings: Settings, kind: String, parse: (I
         val request = Request.Builder().url(fileUrl).header("User-Agent", settings.ua).build()
         settings.network.content.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            tmp.outputStream().use { response.body!!.byteStream().copyTo(it) }
+            val body = response.body ?: throw IOException("空响应")
+            tmp.outputStream().use { body.byteStream().copyTo(it) }
         }
         val value = read(tmp)
         if (!tmp.renameTo(file)) throw IOException("缓存写入失败")

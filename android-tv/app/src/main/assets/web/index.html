@@ -44,7 +44,7 @@ footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywher
 <label>服务地址<input name="ws" type="url" placeholder="ws://192.168.1.2:18080/ws/translate"></label>
 <label>访问令牌<input name="token" type="password" autocomplete="new-password"></label>
 <label>目标语言<select name="target"><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option><option value="en">English</option><option value="ja">日本語</option><option value="ko">한국어</option></select></label>
-<button type="button" id="probe">检测已保存的服务</button><output id="result"></output>
+<button type="button" id="probe">检测翻译服务</button><output id="result"></output>
 </section>
 <section>
 <h2>字幕样式</h2>
@@ -53,7 +53,7 @@ footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywher
 <label>主字幕字号<input name="size" type="number" min="14" max="44" required></label>
 <label>描边粗细<input name="outline" type="number" min="0" max="5" required></label>
 </div>
-<label>背景不透明度（%）<input name="background" type="range" min="0" max="100"></label>
+<label>背景不透明度（<span id="bgVal">50</span>%）<input name="background" type="range" min="0" max="100"></label>
 <label>字幕距底部（屏幕高度 %）<input name="captionBottom" type="number" min="5" max="45" required></label>
 </section>
 <section>
@@ -64,7 +64,7 @@ footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywher
 <input type="file" accept=".apk" id="apk" aria-label="选择安装包">
 <button type="button" id="send">发送 APK 到电视</button>
 </section>
-<section><details><summary>运行日志</summary><output id="logs" style="white-space:pre-wrap"></output></details></section>
+<section><details><summary>运行日志</summary><button type="button" id="refreshLogs">刷新日志</button><output id="logs" style="white-space:pre-wrap"></output></details></section>
 <footer><button class="primary">保存到电视</button><output id="message" role="status"></output></footer>
 </form>
 <script>
@@ -84,10 +84,12 @@ function action(out,fn){
     try{el(out).textContent=await fn()}catch(e){el(out).textContent=e.message}
   }
 }
+form.elements.background.oninput=()=>{el('bgVal').textContent=form.elements.background.value}
 el('connect').onclick=action('error',async()=>{
   const settings=JSON.parse(await api('settings'))
   el('logs').textContent=settings.logs.join('\n')
   for(const field of form.elements) if(field.name in settings) field.value=settings[field.name]
+  el('bgVal').textContent=form.elements.background.value
   form.elements.token.placeholder=settings.hasToken?'留空保留，修改地址时需重新填写':'AUTH_TOKEN'
   el('pair').hidden=true
   form.hidden=false
@@ -99,8 +101,13 @@ form.onsubmit=action('message',async()=>{
   return result
 })
 el('probe').onclick=action('result',async()=>{
-  const status=JSON.parse(await api('translation/test',''))
+  const payload=JSON.stringify({ws:form.elements.ws.value.trim(),globalProxy:form.elements.globalProxy.value.trim()})
+  const status=JSON.parse(await api('translation/test',payload))
   return status.latency_ms+' ms · 可用语言 '+status.languages.join(' / ')+' · 已加载 '+(status.loaded_models.join(' / ')||'无')
+})
+el('refreshLogs').onclick=action('logs',async()=>{
+  const settings=JSON.parse(await api('settings'))
+  return settings.logs.join('\n')||'暂无日志'
 })
 el('send').onclick=action('message',()=>{
   const file=el('apk').files[0]

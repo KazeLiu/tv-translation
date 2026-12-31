@@ -3,14 +3,16 @@ package com.tvtranslation.activities
 import android.app.PictureInPictureParams
 import android.os.Build
 import android.os.Bundle
-import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.util.UnstableApi
 import androidx.tv.material3.MaterialTheme
-import com.tvtranslation.data.*
+import com.tvtranslation.data.settings
 import com.tvtranslation.ui.LiveScreen
 import com.tvtranslation.webserver.Remote
 import kotlinx.coroutines.*
@@ -22,17 +24,34 @@ class LeanbackActivity : ComponentActivity() {
     private var playbackVisible by mutableStateOf(false)
     private var pip = false
     private var address by mutableStateOf<String?>(null)
+    private var serverStarted = false
     private val io = CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    private fun applyImmersiveMode() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun refreshLanAddress() {
+        io.launch {
+            val local = runCatching { remote.address() }.getOrNull()
+            withContext(Dispatchers.Main) {
+                if (local != null || address == null) address = local
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
-            View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+        applyImmersiveMode()
         val server = remote.server
         io.launch {
             try {
                 server.start(wait = false)
+                serverStarted = true
                 val local = remote.address()
                 withContext(Dispatchers.Main) { address = local }
             } catch (_: IOException) {
@@ -44,14 +63,28 @@ class LeanbackActivity : ComponentActivity() {
             val current = s ?: return@setContent
             SideEffect { pip = current.pip }
             MaterialTheme {
-                LiveScreen(current, playbackVisible, address, remote.pin)
+                LiveScreen(
+                    s = current,
+                    visible = playbackVisible,
+                    address = address,
+                    pin = remote.pin,
+                    onExit = { finish() },
+                )
             }
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyImmersiveMode()
     }
 
     override fun onStart() {
         super.onStart()
         playbackVisible = true
+        if (serverStarted && address?.startsWith("http://") != true) {
+            refreshLanAddress()
+        }
     }
 
     override fun onStop() {
@@ -62,14 +95,15 @@ class LeanbackActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (pip && Build.VERSION.SDK_INT >= 26 &&
-            packageManager.hasSystemFeature("android.software.picture_in_picture")) {
+            packageManager.hasSystemFeature("android.software.picture_in_picture")
+        ) {
             enterPictureInPictureMode(PictureInPictureParams.Builder().build())
         }
     }
 
     override fun onDestroy() {
         io.cancel()
-        remote.server.stop(0, 500)
+        runCatching { remote.server.stop(0, 500) }
         super.onDestroy()
     }
 }

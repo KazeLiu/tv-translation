@@ -30,9 +30,9 @@ fun latest(s: Settings): Release? {
         JSONObject(it.body!!.string())
     }
     val version = body.getString("tag_name").removePrefix("v")
-    val parts = version.split('.').map { it.toIntOrNull() ?: return null }
-    val installed = BuildConfig.VERSION_NAME.split('.').map(String::toInt)
-    if (parts.size != 3) return null
+    val parts = version.substringBefore('-').split('.').map { it.toIntOrNull() ?: return null }
+    val installed = BuildConfig.VERSION_NAME.substringBefore('-').split('.').mapNotNull(String::toIntOrNull)
+    if (parts.size != 3 || installed.size != 3) return null
     val change = parts.indices.firstOrNull { parts[it] != installed[it] } ?: return null
     if (parts[change] < installed[change]) return null
     val files = body.getJSONArray("assets")

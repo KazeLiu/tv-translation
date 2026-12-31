@@ -2,35 +2,120 @@ package com.tvtranslation.translation
 
 import android.os.SystemClock
 import androidx.media3.common.util.UnstableApi
+import com.tvtranslation.data.NetworkSettings
 import com.tvtranslation.player.PcmTap
+import com.tvtranslation.system.Journal
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 data class Subtitle(
-    val status: String = "连接中", val lang: String = "",
-    val segment: Long = 0, val text: String = "", val translated: String = "",
-    val committed: Boolean = false, val asr: Long = 0, val latency: Long = 0, val audioAge: Long = 0,
+    val status: String = "连接中",
+    val lang: String = "",
+    val segment: Long = 0,
+    val text: String = "",
+    val translated: String = "",
+    val committed: Boolean = false,
+    val asr: Long = 0,
+    val latency: Long = 0,
+    val audioAge: Long = 0,
 )
 
 @UnstableApi
 data class Broadcast(
-    val tap: PcmTap, val name: String, val title: String, val source: String, val target: String,
+    val tap: PcmTap,
+    val name: String,
+    val title: String,
+    val source: String,
+    val target: String,
     val originalOnly: Boolean,
 )
 
+data class BackendHealth(
+    val latencyMs: Long,
+    val languages: List<String>,
+    val loadedModels: List<String>,
+)
+
+val sourceLanguages: LinkedHashMap<String, String> = linkedMapOf(
+    "auto" to "自动",
+    "ja" to "日语",
+    "en" to "英语",
+    "ko" to "韩语",
+    "yue" to "粤语",
+    "zh" to "中文",
+    "fr" to "法语",
+    "de" to "德语",
+)
+
+val targetLanguages: LinkedHashMap<String, String> = linkedMapOf(
+    "zh-CN" to "简体中文",
+    "zh-TW" to "繁體中文",
+    "en" to "英语",
+    "ja" to "日语",
+    "ko" to "韩语",
+)
+
+fun languageLabel(code: String): String =
+    sourceLanguages[code] ?: targetLanguages[code] ?: code
+
 fun backendUrl(ws: String): HttpUrl? {
-    if (!ws.startsWith("ws://") && !ws.startsWith("wss://")) return null
-    return ("http" + ws.drop(2)).toHttpUrlOrNull()
+    val trimmed = ws.trim()
+    if (!trimmed.startsWith("ws://") && !trimmed.startsWith("wss://")) return null
+    return ("http" + trimmed.drop(2)).toHttpUrlOrNull()
+}
+
+private fun friendlyServerCode(code: String): String = when (code) {
+    "model_pool_busy" -> "服务模型池繁忙"
+    "translation_queue_full" -> "翻译队列繁忙"
+    "translation_timeout" -> "翻译超时"
+    "translation_language_unsupported" -> "翻译引擎不支持该语种"
+    "unsupported_language", "missing_model", "model_not_found" -> "服务端缺少该语种模型"
+    "lid_unavailable" -> "服务端未安装语种识别"
+    else -> code
+}
+
+suspend fun probeTranslationBackend(ws: String, network: NetworkSettings): BackendHealth {
+    val url = backendUrl(ws) ?: throw IOException("请填写有效的 ws:// 或 wss:// 服务地址")
+    val request = Request.Builder()
+        .url(url.newBuilder().encodedPath("/healthz").query(null).build())
+        .build()
+    val start = SystemClock.elapsedRealtime()
+    return withContext(Dispatchers.IO) {
+        network.transport.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            val body = response.body?.string() ?: throw IOException("空响应")
+            val json = try {
+                JSONObject(body)
+            } catch (_: JSONException) {
+                throw IOException("服务响应格式无效")
+            }
+            val languages = json.optJSONArray("languages")?.let { arr ->
+                List(arr.length()) { arr.optString(it) }.filter(String::isNotBlank)
+            }.orEmpty()
+            val loaded = json.optJSONArray("loaded_models")?.let { arr ->
+                List(arr.length()) { arr.optString(it) }.filter(String::isNotBlank)
+            }.orEmpty()
+            BackendHealth(
+                latencyMs = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1),
+                languages = languages,
+                loadedModels = loaded,
+            )
+        }
+    }
 }
 
 @UnstableApi
 class SubtitleClient(transport: OkHttpClient) {
-    private val client = transport.newBuilder().pingInterval(15, TimeUnit.SECONDS).followRedirects(false).build()
+    private val client = transport.newBuilder()
+        .pingInterval(15, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .build()
     val broadcast = MutableStateFlow<Broadcast?>(null)
     val subtitle = MutableStateFlow(Subtitle())
     private var generation = 0L
@@ -41,24 +126,48 @@ class SubtitleClient(transport: OkHttpClient) {
             subtitle.value = Subtitle("请配置翻译服务")
             return
         }
-        val request = Request.Builder().url(backend.newBuilder().setQueryParameter("token", token).build()).build()
+        val request = Request.Builder()
+            .url(backend.newBuilder().setQueryParameter("token", token).build())
+            .build()
         var retry = 1000L
+        var lastFailureStatus: String? = null
         while (currentCoroutineContext().isActive) {
+            var disconnectStatus = "离线重连"
+            var nextDelay = retry
             coroutineScope {
                 val connected = CompletableDeferred<Boolean>()
                 val closed = CompletableDeferred<Unit>()
                 val messages = kotlinx.coroutines.channels.Channel<String>(64)
                 val socket = client.newWebSocket(request, object : WebSocketListener() {
                     override fun onOpen(webSocket: WebSocket, response: Response) {
+                        lastFailureStatus = null
                         connected.complete(true)
                     }
+
                     override fun onMessage(webSocket: WebSocket, text: String) {
                         if (!messages.trySend(text).isSuccess) webSocket.cancel()
                     }
+
                     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        disconnectStatus = when (response?.code) {
+                            401, 403 -> {
+                                nextDelay = 10000L
+                                "令牌无效 (${response.code})"
+                            }
+                            503 -> {
+                                nextDelay = 5000L
+                                "服务繁忙 (503)"
+                            }
+                            else -> "离线重连"
+                        }
+                        if (lastFailureStatus != disconnectStatus) {
+                            lastFailureStatus = disconnectStatus
+                            Journal.record("翻译服务连接失败：$disconnectStatus${t.message?.let { " ($it)" }.orEmpty()}")
+                        }
                         connected.complete(false)
                         closed.complete(Unit)
                     }
+
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                         webSocket.close(1000, null)
                         closed.complete(Unit)
@@ -71,10 +180,17 @@ class SubtitleClient(transport: OkHttpClient) {
                             broadcast.collectLatest { channel ->
                                 if (channel == null) return@collectLatest
                                 val id = ++generation
-                                subtitle.value = Subtitle(if (channel.source == "auto") "检测中" else "识别中", channel.source)
-                                val command = JSONObject().put("type", "channel.switch").put("generation", id)
-                                    .put("channel_name", channel.name.take(64)).put("epg_title", channel.title.take(256))
-                                    .put("source_lang", channel.source).put("target_lang", channel.target)
+                                subtitle.value = Subtitle(
+                                    status = if (channel.source == "auto") "检测中" else "识别中",
+                                    lang = channel.source,
+                                )
+                                val command = JSONObject()
+                                    .put("type", "channel.switch")
+                                    .put("generation", id)
+                                    .put("channel_name", channel.name.take(64))
+                                    .put("epg_title", channel.title.take(256))
+                                    .put("source_lang", channel.source)
+                                    .put("target_lang", channel.target)
                                     .put("transcribe_only", channel.originalOnly)
                                     .put("translate_partial", false)
                                 if (!socket.send(command.toString())) return@collectLatest
@@ -98,11 +214,27 @@ class SubtitleClient(transport: OkHttpClient) {
                                             "subtitle.partial", "subtitle.commit" -> {
                                                 val isCommit = event.optString("type") == "subtitle.commit"
                                                 if (segment < prev.segment || (!isCommit && segment == committed?.segment)) continue
-                                                val line = prev.copy(text = event.optString("text"), segment = segment,
-                                                    committed = isCommit, translated = event.optString("translated"),
-                                                    status = event.optString("translation_error", "识别中"),
-                                                    asr = event.optLong("asr_ms"), latency = event.optLong("translate_ms"),
-                                                    audioAge = (now - event.optLong("pts_ms", now)).coerceAtLeast(0))
+                                                val rawErr = event.optString("translation_error")
+                                                    .takeIf { it.isNotEmpty() && it != "null" }
+                                                val status = rawErr?.let(::friendlyServerCode) ?: "识别中"
+                                                val incomingTranslated = event.optString("translated")
+                                                    .takeUnless { it == "null" }
+                                                    .orEmpty()
+                                                val translatedText = when {
+                                                    incomingTranslated.isNotEmpty() -> incomingTranslated
+                                                    prev.segment == segment -> prev.translated
+                                                    else -> ""
+                                                }
+                                                val line = prev.copy(
+                                                    text = event.optString("text"),
+                                                    segment = segment,
+                                                    committed = isCommit,
+                                                    translated = translatedText,
+                                                    status = status,
+                                                    asr = event.optLong("asr_ms"),
+                                                    latency = event.optLong("translate_ms").takeIf { it > 0 } ?: if (prev.segment == segment) prev.latency else 0L,
+                                                    audioAge = (now - event.optLong("pts_ms", now)).coerceAtLeast(0),
+                                                )
                                                 if (isCommit) {
                                                     hold?.cancel()
                                                     pending = null
@@ -116,26 +248,30 @@ class SubtitleClient(transport: OkHttpClient) {
                                             "subtitle.translated" -> {
                                                 if (channel.originalOnly) continue
                                                 val original = committed?.takeIf { it.segment == segment } ?: continue
-                                                val translated = event.optString("translated")
+                                                val translated = event.optString("translated").takeUnless { it == "null" }.orEmpty()
                                                 if (translated == original.text) {
                                                     if (prev.segment > segment) continue
                                                 } else {
                                                     // Keep the newest draft during the reading interval, even if speech stops.
                                                     pending = prev.takeIf { it.segment > segment }
                                                     hold = launch {
-                                                        delay(1200)
+                                                        delay(1400)
                                                         pending?.let { subtitle.value = it }
                                                         pending = null
                                                     }
                                                 }
-                                                original.copy(translated = translated, latency = event.optLong("translate_ms"))
+                                                original.copy(
+                                                    translated = translated,
+                                                    latency = event.optLong("translate_ms"),
+                                                    status = "识别中",
+                                                )
                                             }
                                             "error" -> {
                                                 if (!event.has("segment_id")) {
                                                     hold?.cancel()
                                                     audio.cancel()
                                                 }
-                                                prev.copy(status = event.optString("code"))
+                                                prev.copy(status = friendlyServerCode(event.optString("code")))
                                             }
                                             else -> continue
                                         }
@@ -151,8 +287,8 @@ class SubtitleClient(transport: OkHttpClient) {
                     messages.cancel()
                 }
             }
-            subtitle.value = Subtitle("离线重连")
-            delay(retry)
+            subtitle.value = Subtitle(disconnectStatus)
+            delay(nextDelay)
             retry = minOf(10000L, retry * 2)
         }
     }
