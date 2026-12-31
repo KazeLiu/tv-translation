@@ -2,9 +2,18 @@ mod pool;
 
 pub use pool::ModelPool;
 use crate::protocol::{Channel, Frame};
-use std::{sync::Arc, time::Instant};
+use std::{sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::Instant};
 use tinyasr::{Event, Options, Session, VadState, Word};
-use tokio::sync::mpsc::{Receiver, Sender};
+use tokio::sync::{broadcast::{Receiver, error::RecvError}, mpsc::Sender};
+
+#[derive(Default)]
+pub struct Metrics {
+    pub received: AtomicU64,
+    pub dropped: AtomicU64,
+    pub processed: AtomicU64,
+    pub busy_us: AtomicU64,
+    pub captions: AtomicU64,
+}
 
 pub enum Notice {
     Detected(String, f32),
@@ -20,17 +29,50 @@ pub enum Notice {
 
 pub struct Stream {
     pub channel: Arc<Channel>,
+    pub metrics: Arc<Metrics>,
     pub input: Receiver<Frame>,
     pub output: Sender<Notice>,
+}
+
+// A newsreader can speak for minutes without TinyASR confirming a sentence boundary.
+// Prefer a short pause over re-decoding the whole report on every refresh.
+struct SpeechWindow {
+    vad: VadState,
+    samples: Vec<f32>,
+    frames: usize,
+    quiet: usize,
+}
+
+impl SpeechWindow {
+    fn new() -> Self {
+        Self { vad: VadState::new(), samples: Vec::with_capacity(1152), frames: 0, quiet: 0 }
+    }
+
+    fn should_finish(&mut self, pool: &ModelPool, chunk: &[f32]) -> bool {
+        self.frames += 1;
+        self.samples.extend_from_slice(chunk);
+        for block in self.samples.chunks_exact(512) {
+            self.quiet = if pool.vad.chunk(&mut self.vad, block) < 0.5 { self.quiet + 1 } else { 0 };
+        }
+        self.samples.drain(..self.samples.len() / 512 * 512);
+        // 40 ms per packet, 32 ms per VAD block. Allow shorter pauses as the sentence grows.
+        (self.frames >= 150 && self.quiet >= 5)
+            || (self.frames >= 225 && self.quiet >= 2)
+            || self.frames >= 300
+    }
 }
 
 impl Stream {
     // Both switching and disconnecting close the old pipe. Never drain queued old audio.
     fn next(&mut self) -> Result<Frame, &'static str> {
-        if self.input.is_closed() || self.output.is_closed() {
-            return Err("cancelled");
+        while !self.input.is_closed() && !self.output.is_closed() {
+            match self.input.blocking_recv() {
+                Ok(frame) => return Ok(frame),
+                Err(RecvError::Lagged(n)) => { self.metrics.dropped.fetch_add(n, Relaxed); }
+                Err(RecvError::Closed) => break,
+            }
         }
-        self.input.blocking_recv().ok_or("cancelled")
+        Err("cancelled")
     }
 
     fn emit(&self, event: Notice) -> Result<(), &'static str> {
@@ -77,12 +119,20 @@ impl Stream {
         if self.output.is_closed() {
             return Err("cancelled");
         }
-        let mut session = Session::new(&model, &lang, Options { beam: pool.beam, ..Default::default() })
-            .map_err(|_| "language_unavailable")?;
-        session.set_context(&[
-            (self.channel.channel_name.as_str(), 1.0),
-            (self.channel.epg_title.as_str(), 1.0),
-        ], tinyasr::DEFAULT_CONTEXT_SCORE);
+        let channel = self.channel.clone();
+        let chinese = lang.split('-').next() == Some("zh");
+        let new_session = || {
+            let options = Options { beam: pool.beam, low_cpu: chinese, ..Default::default() };
+            let mut session = Session::new(&model, &lang, options)
+                .map_err(|_| "language_unavailable")?;
+            session.set_context(&[
+                (channel.channel_name.as_str(), 1.0),
+                (channel.epg_title.as_str(), 1.0),
+            ], tinyasr::DEFAULT_CONTEXT_SCORE);
+            Ok::<_, &'static str>(session)
+        };
+        let mut session = new_session()?;
+        let mut window = chinese.then(SpeechWindow::new);
         let mut segment = 1;
         loop {
             if audio.is_empty() {
@@ -95,7 +145,21 @@ impl Stream {
                     return Err("cancelled");
                 }
                 let start = Instant::now();
-                for event in session.push(chunk) {
+                let mut events = session.push(chunk);
+                if let Some(window) = &mut window {
+                    let due = window.should_finish(pool, chunk);
+                    if events.iter().any(|event| matches!(event, Event::Commit(_))) {
+                        window.frames = 0;
+                    } else if due {
+                        events.extend(session.finish());
+                        session = new_session()?;
+                        window.frames = 0;
+                    }
+                }
+                let elapsed = start.elapsed();
+                self.metrics.busy_us.fetch_add(elapsed.as_micros() as u64, Relaxed);
+                self.metrics.processed.fetch_add(1, Relaxed);
+                for event in events {
                     let (words, committed) = match event {
                         Event::Partial { mut open, tail } => {
                             open.extend(tail);
@@ -104,13 +168,17 @@ impl Stream {
                         Event::Commit(words) => (words, true),
                         _ => continue,
                     };
-                    let text = join(words);
+                    let mut text = join(words);
+                    if chinese && text.contains("个100分点") {
+                        text = text.replace("个100分点", "个百分点");
+                    }
                     if text.is_empty() {
                         continue;
                     }
                     self.emit(Notice::Caption {
-                        segment, pts, text, committed, elapsed: start.elapsed().as_millis(),
+                        segment, pts, text, committed, elapsed: elapsed.as_millis(),
                     })?;
+                    self.metrics.captions.fetch_add(1, Relaxed);
                     if committed {
                         segment += 1;
                     }

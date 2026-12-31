@@ -17,6 +17,8 @@ pub struct Channel {
     pub source_lang: String,
     pub target_lang: String,
     #[serde(default)]
+    pub transcribe_only: bool,
+    #[serde(default)]
     pub translate_partial: bool,
 }
 
@@ -29,6 +31,7 @@ impl Channel {
     }
 }
 
+#[derive(Clone)]
 pub struct Frame {
     pub generation: u32,
     pub pts_ms: u64,

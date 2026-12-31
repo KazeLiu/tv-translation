@@ -13,6 +13,7 @@ import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
@@ -112,7 +113,7 @@ fun Timeline(programme: Programme, now: Long) {
 
 @Composable
 fun Caption(s: Settings, sub: Subtitle) {
-    val alpha by animateFloatAsState(if (sub.committed) 1f else .78f, tween(150), label = "subtitle")
+    val alpha by animateFloatAsState(if (sub.committed) 1f else .92f, tween(150), label = "subtitle")
     val lines = when (s.mode) {
         0 -> listOf(sub.translated to true, sub.text to false)
         1 -> listOf(sub.text to false, sub.translated to true)
@@ -120,16 +121,20 @@ fun Caption(s: Settings, sub: Subtitle) {
         else -> listOf(sub.text to true)
     }.filter { it.first.isNotEmpty() }
     if (lines.isEmpty()) return
+    val measurer = rememberTextMeasurer()
     Column(Modifier.alpha(alpha).background(Color.Black.copy(alpha = s.background / 100f), RoundedCornerShape(8.dp))
         .padding(horizontal = 14.dp, vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         for ((text, main) in lines) {
             val style = TextStyle(fontSize = (if (main) s.size else s.size * 18 / 26).sp,
                 textAlign = TextAlign.Center, fontWeight = if (main) FontWeight.SemiBold else FontWeight.Normal,
-                fontStyle = if (sub.committed) FontStyle.Normal else FontStyle.Italic)
-            Box {
-                if (s.outline > 0) Text(text, color = Color.Black, maxLines = 2,
+                fontStyle = if (sub.committed || sub.lang.startsWith("zh")) FontStyle.Normal else FontStyle.Italic)
+            BoxWithConstraints {
+                // A partial contains the entire open sentence. Keep its newest two wrapped lines.
+                val layout = measurer.measure(text, style, constraints = Constraints(maxWidth = constraints.maxWidth))
+                val visible = if (layout.lineCount <= 2) text else text.substring(layout.getLineStart(layout.lineCount - 2))
+                if (s.outline > 0) Text(visible, color = Color.Black, maxLines = 2,
                     style = style.copy(drawStyle = Stroke(width = s.outline.toFloat() * 2)))
-                Text(text, color = if (main) Snow else Muted, maxLines = 2, style = style)
+                Text(visible, color = if (main) Snow else Muted, maxLines = 2, style = style)
             }
         }
     }
@@ -138,10 +143,18 @@ fun Caption(s: Settings, sub: Subtitle) {
 @Composable
 fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
     var show by remember { mutableStateOf(false) }
-    LaunchedEffect(subtitle) {
-        show = subtitle != null
-        delay(6000)
+    LaunchedEffect(subtitle?.segment, subtitle?.text, subtitle?.translated, subtitle?.committed) {
+        show = !subtitle?.text.isNullOrEmpty() || !subtitle?.translated.isNullOrEmpty()
+        delay(3500)
         show = false
+    }
+    if (show && subtitle != null && !tv.banner && tv.panel == Panel.None) {
+        Box(Modifier.fillMaxWidth().fillMaxHeight(1f - s.captionBottom / 100f).padding(horizontal = 32.dp),
+            contentAlignment = Alignment.BottomCenter) {
+            Box(Modifier.fillMaxWidth(.9f), contentAlignment = Alignment.Center) {
+                Caption(s, subtitle)
+            }
+        }
     }
     Box(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp)) {
         if (tv.panel == Panel.None) {
@@ -157,11 +170,6 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
                         else -> Color(0xfff87171)
                     }
                     Label(if (subtitle.status == "识别中") "●" else "●  ${subtitle.status}", color = color)
-                }
-            }
-            if (show && subtitle != null && !tv.banner) {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth(.9f), contentAlignment = Alignment.Center) {
-                    Caption(s, subtitle)
                 }
             }
             if (tv.banner) {
@@ -198,7 +206,7 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
                     }
                 }
             }
-            Label("UI $fps FPS   ${tv.quality}   ${subtitle?.let { "${it.status} ${it.lang}  ASR ${it.asr}ms  译 ${it.latency}ms" }.orEmpty()}",
+            Label("UI $fps FPS   ${tv.quality}   ${subtitle?.let { "${it.status} ${it.lang}  取音至回包 ${it.audioAge}ms  ASR ${it.asr}ms  译 ${it.latency}ms" }.orEmpty()}",
                 Modifier.background(Night).padding(8.dp), 13)
         }
         if (tv.issue.isNotEmpty()) Label(tv.issue, Modifier.align(Alignment.Center).background(Night).padding(10.dp), color = Gold)

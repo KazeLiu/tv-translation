@@ -12,7 +12,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{future::pending, sync::{Arc, atomic::Ordering::Relaxed}, time::Duration};
-use tokio::{sync::mpsc, task::JoinHandle, time::{Instant, sleep_until, timeout}};
+use tokio::{sync::{broadcast, mpsc}, task::JoinHandle, time::{Instant, sleep_until, timeout}};
 
 #[derive(Deserialize)]
 pub struct Auth {
@@ -49,7 +49,7 @@ pub async fn upgrade(
 
 struct Active {
     channel: Arc<Channel>,
-    input: mpsc::Sender<Frame>,
+    input: broadcast::Sender<Frame>,
     notices: mpsc::Receiver<Notice>,
     lines: mpsc::Sender<Line>,
     results: mpsc::Receiver<Value>,
@@ -69,9 +69,12 @@ impl Drop for Active {
 impl Active {
     fn start(channel: Channel, app: Arc<App>, jobs: &mpsc::Sender<Stream>) -> Option<Self> {
         let channel = Arc::new(channel);
-        let (input, audio) = mpsc::channel(32);
+        // A single reader keeps the most recent 2.56 s through decode stalls, evicting oldest first.
+        let (input, audio) = broadcast::channel(64);
         let (output, notices) = mpsc::channel(32);
-        jobs.try_send(Stream { channel: channel.clone(), input: audio, output }).ok()?;
+        jobs.try_send(Stream {
+            channel: channel.clone(), metrics: app.metrics.clone(), input: audio, output,
+        }).ok()?;
         let (lines, queue) = mpsc::channel(8);
         let (tx, results) = mpsc::channel(8);
         let task = tokio::spawn(translator::run(app, channel.clone(), queue, tx));
@@ -111,7 +114,8 @@ impl Active {
                             "generation":generation, "segment_id":segment, "text":text,
                             "asr_ms":elapsed, "pts_ms":pts,
                         });
-                        if committed || (self.channel.translate_partial && pts >= self.draft_after && self.lines.capacity() > 1) {
+                        let draft_due = self.channel.translate_partial && pts >= self.draft_after && self.lines.capacity() > 1;
+                        if !self.channel.transcribe_only && (committed || draft_due) {
                             self.draft_after = pts.saturating_add(1000);
                             let line = Line { segment, source:self.source.clone(), text, committed, elapsed };
                             if self.lines.try_send(line).is_err() && committed {
@@ -173,8 +177,8 @@ async fn serve(mut socket: WebSocket, app: Arc<App>, jobs: mpsc::Sender<Stream>)
                 Some(Ok(Message::Binary(bytes))) => {
                     let Some(frame) = Frame::parse(bytes) else { return };
                     if let Some(stream) = &active {
-                        if Some(frame.generation) == generation && stream.input.try_send(frame).is_err() {
-                            app.dropped.fetch_add(1, Relaxed);
+                        if Some(frame.generation) == generation && stream.input.send(frame).is_ok() {
+                            app.metrics.received.fetch_add(1, Relaxed);
                         }
                     }
                     continue;

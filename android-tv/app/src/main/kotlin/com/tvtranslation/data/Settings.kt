@@ -28,6 +28,7 @@ data class Settings(
     val target: String = "zh-CN",
     val mode: Int = 0,
     val size: Int = 26,
+    val captionBottom: Int = 25,
     val background: Int = 50,
     val outline: Int = 2,
     val cacheHours: Int = 12,

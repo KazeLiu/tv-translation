@@ -15,7 +15,7 @@ struct App {
     translator: translator::OpenAi,
     workers: Arc<Semaphore>,
     capacity: usize,
-    dropped: AtomicU64,
+    metrics: Arc<asr::Metrics>,
     failures: AtomicU64,
 }
 
@@ -29,10 +29,19 @@ async fn health(State(app): State<Arc<App>>) -> Json<Value> {
 
 async fn metrics(State(app): State<Arc<App>>) -> String {
     format!(
-        "tv_asr_active_workers {}\ntv_asr_loaded_models {}\ntv_asr_dropped_frames_total {}\ntv_translation_errors_total {}\n",
+        concat!(
+            "tv_asr_active_workers {}\ntv_asr_loaded_models {}\n",
+            "tv_asr_received_frames_total {}\ntv_asr_dropped_frames_total {}\n",
+            "tv_asr_processed_frames_total {}\ntv_asr_busy_seconds_total {}\n",
+            "tv_asr_captions_total {}\ntv_translation_errors_total {}\n",
+        ),
         app.capacity - app.workers.available_permits(),
         app.models.loaded().len(),
-        app.dropped.load(Relaxed),
+        app.metrics.received.load(Relaxed),
+        app.metrics.dropped.load(Relaxed),
+        app.metrics.processed.load(Relaxed),
+        app.metrics.busy_us.load(Relaxed) as f64 / 1_000_000.0,
+        app.metrics.captions.load(Relaxed),
         app.failures.load(Relaxed),
     )
 }
@@ -46,7 +55,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         token: config.token,
         capacity: config.workers,
         workers: Arc::new(Semaphore::new(config.workers)),
-        dropped: AtomicU64::new(0),
+        metrics: Arc::default(),
         failures: AtomicU64::new(0),
     });
     let listener = tokio::net::TcpListener::bind(&config.bind).await?;

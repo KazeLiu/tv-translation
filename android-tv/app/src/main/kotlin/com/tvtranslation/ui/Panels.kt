@@ -146,9 +146,17 @@ fun Quick(tv: Tv, s: Settings) {
             }
             Chip("画面 · ${aspects[s.aspect]}") { tv.edit { it.copy(aspect = (it.aspect + 1) % 4) } }
             Chip("字幕 · ${modes[s.mode]}") { tv.edit { it.copy(mode = (it.mode + 1) % 4) } }
+            CaptionPosition(tv, s)
             Chip("清除缓存") { tv.clear(); tv.panel = Panel.None }
             Chip("⚙  更多设置", initial = tv.station == null) { tv.panel = Panel.Settings }
         }
+    }
+}
+
+@Composable
+private fun CaptionPosition(tv: Tv, s: Settings) {
+    Chip("字幕距底部 · ${s.captionBottom}%") {
+        tv.edit { it.copy(captionBottom = if (it.captionBottom >= 45) 5 else (it.captionBottom / 5 + 1) * 5) }
     }
 }
 
@@ -177,6 +185,7 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
                             TranslationControls(tv, s, false)
                             Chip("双语顺序 · ${modes[s.mode]}") { tv.edit { it.copy(mode = (it.mode + 1) % 4) } }
                             Chip("字幕字号 · ${s.size}") { tv.edit { it.copy(size = if (it.size >= 42) 14 else it.size + 2) } }
+                            CaptionPosition(tv, s)
                             Chip("背景 · ${s.background}%") { tv.edit { it.copy(background = if (it.background > 90) 0 else it.background + 10) } }
                             Chip("描边 · ${s.outline}") { tv.edit { it.copy(outline = (it.outline + 1) % 6) } }
                             Chip("连接翻译服务") { category = 4 }

@@ -15,11 +15,14 @@ import java.util.concurrent.TimeUnit
 data class Subtitle(
     val status: String = "连接中", val lang: String = "",
     val segment: Long = 0, val text: String = "", val translated: String = "",
-    val committed: Boolean = false, val asr: Long = 0, val latency: Long = 0,
+    val committed: Boolean = false, val asr: Long = 0, val latency: Long = 0, val audioAge: Long = 0,
 )
 
 @UnstableApi
-data class Broadcast(val tap: PcmTap, val name: String, val title: String, val source: String, val target: String)
+data class Broadcast(
+    val tap: PcmTap, val name: String, val title: String, val source: String, val target: String,
+    val originalOnly: Boolean,
+)
 
 fun backendUrl(ws: String): HttpUrl? {
     if (!ws.startsWith("ws://") && !ws.startsWith("wss://")) return null
@@ -74,12 +77,14 @@ class SubtitleClient {
                                 val command = JSONObject().put("type", "channel.switch").put("generation", id)
                                     .put("channel_name", channel.name.take(64)).put("epg_title", channel.title.take(256))
                                     .put("source_lang", channel.source).put("target_lang", channel.target)
+                                    .put("transcribe_only", channel.originalOnly)
                                     .put("translate_partial", false)
                                 if (!socket.send(command.toString())) return@collectLatest
                                 coroutineScope {
                                     val audio = launch(Dispatchers.Default) { channel.tap.pump(socket, id) }
                                     var committed: Subtitle? = null
-                                    var holdUntil = 0L
+                                    var hold: Job? = null
+                                    var pending: Subtitle? = null
                                     for (raw in messages) {
                                         val event = try { JSONObject(raw) } catch (_: JSONException) { continue }
                                         if (event.optLong("generation") != id || broadcast.value !== channel) continue
@@ -94,23 +99,44 @@ class SubtitleClient {
                                             }
                                             "subtitle.partial", "subtitle.commit" -> {
                                                 val isCommit = event.optString("type") == "subtitle.commit"
-                                                if (segment < prev.segment || (!isCommit && now < holdUntil)) continue
+                                                if (segment < prev.segment || (!isCommit && segment == committed?.segment)) continue
                                                 val line = prev.copy(text = event.optString("text"), segment = segment,
                                                     committed = isCommit, translated = event.optString("translated"),
                                                     status = event.optString("translation_error", "识别中"),
-                                                    asr = event.optLong("asr_ms"))
-                                                if (isCommit) committed = line
+                                                    asr = event.optLong("asr_ms"), latency = event.optLong("translate_ms"),
+                                                    audioAge = (now - event.optLong("pts_ms", now)).coerceAtLeast(0))
+                                                if (isCommit) {
+                                                    hold?.cancel()
+                                                    pending = null
+                                                    committed = line
+                                                } else if (hold?.isActive == true) {
+                                                    pending = line
+                                                    continue
+                                                }
                                                 line
                                             }
                                             "subtitle.translated" -> {
-                                                // The next draft can arrive before the preceding translation.
+                                                if (channel.originalOnly) continue
                                                 val original = committed?.takeIf { it.segment == segment } ?: continue
-                                                holdUntil = now + 1200
-                                                original.copy(translated = event.optString("translated"),
-                                                    latency = event.optLong("translate_ms"))
+                                                val translated = event.optString("translated")
+                                                if (translated == original.text) {
+                                                    if (prev.segment > segment) continue
+                                                } else {
+                                                    // Keep the newest draft during the reading interval, even if speech stops.
+                                                    pending = prev.takeIf { it.segment > segment }
+                                                    hold = launch {
+                                                        delay(1200)
+                                                        pending?.let { subtitle.value = it }
+                                                        pending = null
+                                                    }
+                                                }
+                                                original.copy(translated = translated, latency = event.optLong("translate_ms"))
                                             }
                                             "error" -> {
-                                                if (!event.has("segment_id")) audio.cancel()
+                                                if (!event.has("segment_id")) {
+                                                    hold?.cancel()
+                                                    audio.cancel()
+                                                }
                                                 prev.copy(status = event.optString("code"))
                                             }
                                             else -> continue

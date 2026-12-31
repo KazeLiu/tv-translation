@@ -4,7 +4,7 @@
 
 电视通过 Media3 播放你自己的直播源。启用字幕后，播放器把已经解码的声音发送给局域网里的 Rust 服务，后端无需再次连接直播源。普通话听写可以完全在本地完成。跨语言翻译支持 Ollama、vLLM 或其他提供 OpenAI 兼容接口的服务。
 
-**开发进度**　Android Debug APK 和 Rust Release 已构建成功，普通话合成语音通过了后端识别验证。Android 音频缓冲修复后的直播取音、字幕显示和长时间播放仍待实测。
+**开发进度**　Android Debug APK 和 Rust Release 已构建成功。已在 MuMu 上用 CCTV-13 验证直播取音、普通话听写和字幕显示，长时间播放稳定性仍待验证。
 
 ## 选择使用方式
 
@@ -34,7 +34,9 @@ docker compose --env-file docker/.env -f docker/docker-compose.yml up -d --build
 curl -fsS http://127.0.0.1:18080/healthz
 ```
 
-首次构建需要访问 GitHub 和 crates.io。健康检查中的 `languages` 和 `loaded_models` 均出现 `zh` 后，在电视上把源语言设为「中文」，目标设为 `zh-CN`，字幕样式选「仅原文」。这样只显示一行听写结果。
+首次构建需要访问 GitHub 和 crates.io。健康检查中的 `languages` 和 `loaded_models` 均出现 `zh` 后，在电视上把源语言设为「中文」，目标设为 `zh-CN`，字幕样式选「仅原文」。此模式只听写，不请求翻译。长句显示最新两行，连续播报时优先按停顿分段，中文最长约 12 秒收一次句，可能在词中间断开。
+
+字幕默认距画面底部 25%，便于避开新闻条。可用电视快捷菜单或「翻译与字幕」中的「字幕距底部」以 5% 为单位调节，手机配置页支持输入 5% 到 45% 之间的整数。
 
 ## 添加其他语言和翻译
 
@@ -63,7 +65,8 @@ docker compose --env-file docker/.env -f docker/docker-compose.yml up -d --force
 - 默认下载日语、英语/俄语/乌克兰语、韩语、中文、粤语模型以及 Silero VAD 和 TinyLID。可用 `sh docker/scripts/download-models.sh ja en ko fr-de` 选择模型包。脚本跳过已有文件。可选文件名见 [TinyASR 模型目录](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models)。
 - 启动时扫描挂载目录。补充模型后需重启服务。只下载部分模型时同步调整 `PRELOAD_LANGS`，留空表示不预热。预热模型缺失时服务会报告配置错误。
 - `MAX_LOADED_MODELS` 按模型文件计数，默认 4。达到上限时淘汰最近最少使用的空闲模型，全部占用时返回 `model_pool_busy`。空闲约 15 分钟后释放。每个 WebSocket 连接占一个推理工作位，`MAX_SESSIONS` 默认为 4。
-- `GET /healthz` 返回已安装语种和当前加载的模型名。`GET /metrics` 提供工作位、模型数量、丢帧和翻译错误计数。健康检查不验证翻译密钥或模型输出。
+- `GET /healthz` 返回已安装语种和当前加载的模型名。健康检查不验证翻译密钥或模型输出。`GET /metrics` 提供工作位、模型数量、收到和处理的音频帧数、服务端队列丢帧数、识别耗时、字幕事件数和翻译错误计数。计数从进程启动时累计，字幕事件包含草稿和定稿。
+- 电视调试信息里的「取音至回包」从播放器取出音频开始，计到收到对应识别事件为止。它不包含视频缓冲和字幕绘制时间。
 - [WebSocket 协议](server/src/protocol.rs)使用递增的 `generation` 区分频道和线路，以 `segment_id` 匹配定稿和译文。每个音频包包含 16 字节帧头和 40 毫秒的 16 kHz 单声道 PCM。翻译队列满时定稿携带 `translation_error`，保留原文。
 - 推理库固定在 [dkaraush/tinyasr 的 c2e03f2](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84)。首次构建需要访问 GitHub 和 crates.io。运行容器不包含模型或翻译引擎。
 
