@@ -3,6 +3,7 @@ package com.tvtranslation.data
 import android.content.Context
 import android.net.Uri
 import android.util.Xml
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
@@ -147,7 +148,9 @@ fun guide(input: InputStream, stations: List<Station>): Guide {
 
 // Write to a temporary file and only publish a complete, parsable download.
 fun <T> Context.catalog(url: String, settings: Settings, kind: String, parse: (InputStream) -> T): T {
-    val hash = MessageDigest.getInstance("SHA-256").digest((url + "\n" + settings.ua).toByteArray())
+    val cacheKey = listOf(url, settings.ua, settings.network.globalProxy, settings.network.githubProxy)
+        .joinToString("\n")
+    val hash = MessageDigest.getInstance("SHA-256").digest(cacheKey.toByteArray())
         .joinToString("") { "%02x".format(it) }
     val folder = File(cacheDir, kind).apply { mkdirs() }
     val file = File(folder, hash)
@@ -162,8 +165,13 @@ fun <T> Context.catalog(url: String, settings: Settings, kind: String, parse: (I
     }
     val tmp = File.createTempFile("new", ".part", folder)
     try {
-        val request = Request.Builder().url(url).header("User-Agent", settings.ua).build()
-        http.newCall(request).execute().use { response ->
+        val original = url.toHttpUrl()
+        val fileUrl = if (original.host == "github.com" && original.pathSegments.size >= 5 &&
+            original.pathSegments[2] in listOf("blob", "raw")) {
+            original.newBuilder().host("raw.githubusercontent.com").removePathSegment(2).build()
+        } else original
+        val request = Request.Builder().url(fileUrl).header("User-Agent", settings.ua).build()
+        settings.network.content.newCall(request).execute().use { response ->
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             tmp.outputStream().use { response.body!!.byteStream().copyTo(it) }
         }

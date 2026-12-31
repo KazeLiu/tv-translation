@@ -46,6 +46,7 @@ data class Settings(
     val debug: Boolean = false,
     val releaseApi: String = "",
     val proxy: String = "",
+    val network: NetworkSettings = NetworkSettings(),
     val strongReminder: Boolean = false,
     val lastReminder: String = "",
     val aspect: Int = 0,

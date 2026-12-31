@@ -2,7 +2,6 @@ package com.tvtranslation.translation
 
 import android.os.SystemClock
 import androidx.media3.common.util.UnstableApi
-import com.tvtranslation.data.http
 import com.tvtranslation.player.PcmTap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -29,10 +28,9 @@ fun backendUrl(ws: String): HttpUrl? {
     return ("http" + ws.drop(2)).toHttpUrlOrNull()
 }
 
-private val client = http.newBuilder().pingInterval(15, TimeUnit.SECONDS).followRedirects(false).build()
-
 @UnstableApi
-class SubtitleClient {
+class SubtitleClient(transport: OkHttpClient) {
+    private val client = transport.newBuilder().pingInterval(15, TimeUnit.SECONDS).followRedirects(false).build()
     val broadcast = MutableStateFlow<Broadcast?>(null)
     val subtitle = MutableStateFlow(Subtitle())
     private var generation = 0L

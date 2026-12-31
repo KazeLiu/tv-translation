@@ -12,6 +12,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
@@ -21,6 +22,9 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.tvtranslation.data.Route
+import com.tvtranslation.data.NetworkSettings
+import com.tvtranslation.data.http
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 
 @UnstableApi
@@ -41,7 +45,7 @@ private class Renderers(context: Context, val tap: PcmTap) : DefaultRenderersFac
 @UnstableApi
 @Composable
 fun LiveVideo(
-    route: Route, ua: String, tap: PcmTap?, aspect: Int,
+    route: Route, ua: String, network: NetworkSettings, tap: PcmTap?, aspect: Int,
     ready: (String) -> Unit, fail: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -57,9 +61,16 @@ fun LiveVideo(
             .setEnableDecoderFallback(true)
         val player = ExoPlayer.Builder(context, renderers).build()
         player.setVideoSurfaceView(surface)
-        val factory = DefaultHttpDataSource.Factory()
-            .setConnectTimeoutMs(15000).setReadTimeoutMs(15000).setAllowCrossProtocolRedirects(true)
-            .setUserAgent(route.headers["User-Agent"] ?: ua).setDefaultRequestProperties(route.headers)
+        val agent = route.headers["User-Agent"] ?: ua
+        val factory = if (network.content === http) {
+            DefaultHttpDataSource.Factory()
+                .setConnectTimeoutMs(15000).setReadTimeoutMs(15000).setAllowCrossProtocolRedirects(true)
+                .setUserAgent(agent).setDefaultRequestProperties(route.headers)
+        } else {
+            val client = network.content.newBuilder()
+                .connectTimeout(15, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
+            OkHttpDataSource.Factory(client).setUserAgent(agent).setDefaultRequestProperties(route.headers)
+        }
         val uri = Uri.parse(route.url)
         val item = MediaItem.fromUri(uri)
         val rtsp = uri.scheme.equals("rtsp", true)

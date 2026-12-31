@@ -57,6 +57,10 @@ class Remote(private val activity: Activity) {
         val target = optString("target", old.target)
         val api = optString("releaseApi", old.releaseApi).trim()
         val proxy = optString("proxy", old.proxy).trim()
+        val network = NetworkSettings(
+            globalProxy = optString("globalProxy", old.network.globalProxy).trim(),
+            githubProxy = optString("githubProxy", old.network.githubProxy).trim(),
+        )
         require(api.isEmpty() || api.toHttpUrlOrNull()?.let {
             it.isHttps && it.host in setOf("api.github.com", "gitee.com") && it.encodedPath.endsWith("/releases/latest")
         } == true)
@@ -66,7 +70,7 @@ class Remote(private val activity: Activity) {
         require(ws.isEmpty() || backendUrl(ws) != null)
         require(target in listOf("zh-CN", "zh-TW", "en", "ja", "ko"))
         return old.copy(playlist = playlist, epg = epg, ua = ua, ws = ws, target = target,
-            releaseApi = api, proxy = proxy,
+            releaseApi = api, proxy = proxy, network = network,
             token = optString("token").ifEmpty { if (ws == old.ws) old.token else "" },
             mode = optInt("mode", old.mode).coerceIn(0, 3),
             size = optInt("size", old.size).coerceIn(14, 44),
@@ -138,6 +142,7 @@ class Remote(private val activity: Activity) {
                 get("/settings") {
                     val s = activity.settings.first()
                     val body = JSONObject().put("playlist", s.playlist).put("epg", s.epg)
+                        .put("globalProxy", s.network.globalProxy).put("githubProxy", s.network.githubProxy)
                         .put("releaseApi", s.releaseApi).put("proxy", s.proxy).put("logs", JSONArray(Journal.entries.value))
                         .put("ua", s.ua).put("ws", s.ws).put("hasToken", s.token.isNotEmpty())
                         .put("target", s.target).put("mode", s.mode).put("size", s.size)
@@ -158,12 +163,14 @@ class Remote(private val activity: Activity) {
                         call.respondText("已同步到电视")
                     } catch (_: JSONException) {
                         call.respondText("配置格式错误", status = HttpStatusCode.BadRequest)
-                    } catch (_: IllegalArgumentException) {
-                        call.respondText("请检查地址、语言和 UA", status = HttpStatusCode.BadRequest)
+                    } catch (e: IllegalArgumentException) {
+                        val message = e.message?.takeIf { it.startsWith("总代理") || it.startsWith("GitHub 加速") }
+                        call.respondText(message ?: "请检查地址、代理、语言和 UA", status = HttpStatusCode.BadRequest)
                     }
                 }
                 post("/translation/test") {
-                    val url = backendUrl(activity.settings.first().ws)
+                    val settings = activity.settings.first()
+                    val url = backendUrl(settings.ws)
                     if (url == null) {
                         call.respondText("请先保存服务地址", status = HttpStatusCode.BadRequest)
                         return@post
@@ -172,7 +179,7 @@ class Remote(private val activity: Activity) {
                     val start = SystemClock.elapsedRealtime()
                     try {
                         val result = withContext(Dispatchers.IO) {
-                            http.newCall(request).execute().use {
+                            settings.network.transport.newCall(request).execute().use {
                                 if (!it.isSuccessful) throw IOException()
                                 JSONObject(it.body!!.string()).put("latency_ms", SystemClock.elapsedRealtime() - start)
                             }

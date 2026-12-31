@@ -23,7 +23,7 @@ fun UpdatePrompt(tv: Tv, s: Settings) {
         Journal.record(text)
         Toast.makeText(tv.context, text, Toast.LENGTH_LONG).show()
     }
-    LaunchedEffect(s.releaseApi, s.proxy, tv.checkUpdate) {
+    LaunchedEffect(s.releaseApi, s.proxy, s.network, tv.checkUpdate) {
         offer = null
         if (s.releaseApi.isEmpty()) return@LaunchedEffect
         val manual = tv.checkUpdate > 0

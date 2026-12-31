@@ -6,14 +6,14 @@ import android.os.Build
 import androidx.core.content.FileProvider
 import com.tvtranslation.BuildConfig
 import com.tvtranslation.data.Settings
-import com.tvtranslation.data.http
+import okhttp3.OkHttpClient
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
-data class Release(val version: String, val url: String)
+data class Release(val version: String, val url: String, val client: OkHttpClient)
 
 fun Context.install(apk: File) {
     val uri = FileProvider.getUriForFile(this, "$packageName.files", apk)
@@ -23,8 +23,9 @@ fun Context.install(apk: File) {
 }
 
 fun latest(s: Settings): Release? {
+    val client = if (s.proxy.isEmpty()) s.network.content else s.network.transport
     val request = Request.Builder().url(s.proxy + s.releaseApi).build()
-    val body = http.newCall(request).execute().use {
+    val body = client.newCall(request).execute().use {
         if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
         JSONObject(it.body!!.string())
     }
@@ -40,7 +41,7 @@ fun latest(s: Settings): Release? {
     }
     for (abi in Build.SUPPORTED_ABIS.toList() + "universal") {
         val link = links.firstOrNull { it.pathSegments.last().endsWith("-$abi.apk") } ?: continue
-        return Release(version, s.proxy + link.toString())
+        return Release(version, s.proxy + link.toString(), client)
     }
     throw IOException("缺少兼容安装包")
 }
@@ -50,7 +51,7 @@ fun Context.download(release: Release): File {
     val tmp = File.createTempFile("release", ".apk", dir)
     val apk = File(dir, "latest.apk")
     try {
-        http.newCall(Request.Builder().url(release.url).build()).execute().use {
+        release.client.newCall(Request.Builder().url(release.url).build()).execute().use {
             if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
             val input = it.body!!.byteStream()
             tmp.outputStream().use { out -> input.copyTo(out) }

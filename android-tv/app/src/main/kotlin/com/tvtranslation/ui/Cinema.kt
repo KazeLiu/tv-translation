@@ -18,7 +18,10 @@ import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.tv.material3.Text
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import com.tvtranslation.data.*
@@ -90,14 +93,32 @@ fun Pairing(address: String?, pin: String, heading: String) {
     }
 }
 
+val LocalLogoLoader = staticCompositionLocalOf<ImageLoader> { error("Missing logo loader") }
+
+@Composable
+fun rememberLogoLoader(network: NetworkSettings): ImageLoader {
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val loader = remember(network) {
+        val base = SingletonImageLoader.get(context)
+        if (network.content === http) base else base.newBuilder().components {
+            add(OkHttpNetworkFetcherFactory(callFactory = { network.content }))
+        }.build()
+    }
+    DisposableEffect(loader) {
+        onDispose { if (loader !== SingletonImageLoader.get(context)) loader.shutdown() }
+    }
+    return loader
+}
+
 @Composable
 fun Logo(station: Station) {
     Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp))
         .background(Brush.linearGradient(listOf(Color(0xff145b82), Color(0xff243652)))),
         contentAlignment = Alignment.Center) {
-        var failed by remember(station.logo) { mutableStateOf(false) }
+        val loader = LocalLogoLoader.current
+        var failed by remember(station.logo, loader) { mutableStateOf(false) }
         if (station.logo.isBlank() || failed) Label(station.name.take(1), size = 19)
-        else AsyncImage(model = station.logo, contentDescription = station.name, onError = { failed = true },
+        else AsyncImage(model = station.logo, imageLoader = loader, contentDescription = station.name, onError = { failed = true },
             modifier = Modifier.fillMaxSize())
     }
 }

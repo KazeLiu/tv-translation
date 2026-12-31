@@ -26,6 +26,13 @@ footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywher
 </section>
 <form hidden>
 <section>
+<h2>网络代理</h2>
+<label>总代理（可选）<input name="globalProxy" type="url" placeholder="http://192.168.1.10:7890" autocomplete="off"></label>
+<small>支持 HTTP 和 SOCKS5。请填电视能访问的主机和端口，局域网 IP 直连。</small>
+<label>GitHub 加速前缀（可选）<input name="githubProxy" type="url" placeholder="https://proxy.example.com/" autocomplete="off"></label>
+<small>只加速 GitHub 资源。直播源可直接填 GitHub 文件页或 Raw 链接，无需手动拼接前缀。</small>
+</section>
+<section>
 <h2>直播与节目单</h2>
 <label>直播源<input name="playlist" type="url" placeholder="M3U 或 TVBox 地址"></label>
 <label>节目单<input name="epg" type="url" placeholder="XML 或 XML.GZ 地址"></label>
@@ -52,7 +59,8 @@ footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywher
 <section>
 <h2>安装应用</h2>
 <label>最新发行版 API（可选）<input name="releaseApi" type="url" placeholder="GitHub 或 Gitee 的 releases/latest 地址"></label>
-<label>下载代理前缀（可选）<input name="proxy" type="url" placeholder="HTTPS 地址，以 / 结尾"></label>
+<label>更新专用代理前缀（可选）<input name="proxy" type="url" placeholder="HTTPS 地址，以 / 结尾"></label>
+<small>仅用于版本检查和 APK 下载，优先于 GitHub 加速前缀。</small>
 <input type="file" accept=".apk" id="apk" aria-label="选择安装包">
 <button type="button" id="send">发送 APK 到电视</button>
 </section>

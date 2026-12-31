@@ -83,7 +83,7 @@ private fun List<String>.history(url: String, success: Boolean) =
 @Composable
 private fun LoadCatalog(tv: Tv, s: Settings) {
     val current by rememberUpdatedState(s)
-    LaunchedEffect(s.playlist, s.ua, s.simplify, s.cacheHours, tv.refresh) {
+    LaunchedEffect(s.playlist, s.ua, s.network, s.simplify, s.cacheHours, tv.refresh) {
         tv.stations = emptyList()
         tv.issue = ""
         if (s.playlist.isEmpty()) return@LaunchedEffect
@@ -101,7 +101,7 @@ private fun LoadCatalog(tv: Tv, s: Settings) {
             tv.edit { it.copy(sources = it.sources.history(s.playlist, false)) }
         }
     }
-    LaunchedEffect(tv.stations, s.epg, s.ua, s.cacheHours, tv.refresh) {
+    LaunchedEffect(tv.stations, s.epg, s.ua, s.network, s.cacheHours, tv.refresh) {
         val list = tv.stations
         tv.guide = emptyMap()
         if (s.epg.isBlank() || list.isEmpty()) return@LaunchedEffect
@@ -125,11 +125,11 @@ private fun LoadCatalog(tv: Tv, s: Settings) {
 @UnstableApi
 @Composable
 private fun Playback(tv: Tv, s: Settings, station: Station, route: Route, pref: Translation) {
-    val client = remember(s.ws, s.token) { SubtitleClient() }
+    val client = remember(s.ws, s.token, s.network.globalProxy) { SubtitleClient(s.network.transport) }
     val subtitle by client.subtitle.collectAsState()
     val title = tv.guide[station.key]?.firstOrNull { tv.now in it.start until it.end }?.title.orEmpty()
     if (pref.enabled) {
-        LaunchedEffect(s.ws, s.token) {
+        LaunchedEffect(client) {
             client.connect(s.ws, s.token) { channel, lang ->
                 val key = tv.station?.key
                 if (key != null && client.broadcast.value == channel) {
@@ -141,9 +141,9 @@ private fun Playback(tv: Tv, s: Settings, station: Station, route: Route, pref: 
             }
         }
     }
-    key(tv.attempt, pref.enabled, s.ua) {
+    key(tv.attempt, pref.enabled, s.ua, s.network) {
         val tap = remember { if (pref.enabled) PcmTap() else null }
-        LiveVideo(route, s.ua, tap, s.aspect, ready = { info ->
+        LiveVideo(route, s.ua, s.network, tap, s.aspect, ready = { info ->
             if (tv.quality.isEmpty()) Journal.record("播放频道 ${tv.index + 1}，线路 ${tv.line + 1}  $info")
             tv.quality = info
             tv.issue = ""
@@ -173,6 +173,14 @@ private fun Playback(tv: Tv, s: Settings, station: Station, route: Route, pref: 
 @UnstableApi
 @Composable
 fun LiveScreen(s: Settings, visible: Boolean, address: String?, pin: String) {
+    CompositionLocalProvider(LocalLogoLoader provides rememberLogoLoader(s.network)) {
+        LiveContent(s, visible, address, pin)
+    }
+}
+
+@UnstableApi
+@Composable
+private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val tv = remember { Tv(context, scope) }
