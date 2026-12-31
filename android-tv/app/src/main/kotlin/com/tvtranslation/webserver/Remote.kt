@@ -11,6 +11,8 @@ import com.tvtranslation.system.install
 import org.json.JSONArray
 import com.tvtranslation.data.*
 import com.tvtranslation.translation.backendUrl
+import com.tvtranslation.translation.translationModels
+import com.tvtranslation.translation.previewEnglish
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.cio.CIO
@@ -67,6 +69,8 @@ class Remote(private val activity: Activity) {
         val ua = optString("ua", old.ua).trim()
         val ws = optString("ws", old.ws).trim()
         val target = optString("target", old.target)
+        val model = optString("translationModel", old.translationModel)
+        require(model in translationModels)
         val api = optString("releaseApi", old.releaseApi).trim()
         val proxy = optString("proxy", old.proxy).trim()
         val network = NetworkSettings(
@@ -82,6 +86,7 @@ class Remote(private val activity: Activity) {
         require(ws.isEmpty() || backendUrl(ws) != null)
         require(target in listOf("zh-CN", "zh-TW", "en", "ja", "ko"))
         return old.copy(playlist = playlist, epg = epg, ua = ua, ws = ws, target = target,
+            translationModel = model,
             releaseApi = api, proxy = proxy, network = network,
             token = optString("token").ifEmpty { if (ws == old.ws) old.token else "" },
             mode = optInt("mode", old.mode).coerceIn(0, 3),
@@ -158,6 +163,7 @@ class Remote(private val activity: Activity) {
                         .put("releaseApi", s.releaseApi).put("proxy", s.proxy).put("logs", JSONArray(Journal.entries.value))
                         .put("ua", s.ua).put("ws", s.ws).put("hasToken", s.token.isNotEmpty())
                         .put("target", s.target).put("mode", s.mode).put("size", s.size)
+                        .put("translationModel", s.translationModel)
                         .put("captionBottom", s.captionBottom)
                         .put("background", s.background).put("outline", s.outline).put("cacheHours", s.cacheHours)
                     call.respondText(body.toString(), ContentType.Application.Json)
@@ -178,6 +184,14 @@ class Remote(private val activity: Activity) {
                     } catch (e: IllegalArgumentException) {
                         val message = e.message?.takeIf { it.startsWith("总代理") || it.startsWith("GitHub 加速") }
                         call.respondText(message ?: "请检查地址、代理、语言和 UA", status = HttpStatusCode.BadRequest)
+                    }
+                }
+                post("/translation/preview") {
+                    // Never send the stored token to an unsaved address from the browser.
+                    try {
+                        call.respondText(previewEnglish(activity.settings.first()))
+                    } catch (e: IOException) {
+                        call.respondText(e.message ?: "试译失败", status = HttpStatusCode.BadGateway)
                     }
                 }
                 post("/translation/test") {

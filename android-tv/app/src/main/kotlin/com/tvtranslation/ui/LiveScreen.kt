@@ -276,10 +276,11 @@ private fun Playback(tv: Tv, s: Settings, station: Station, route: Route, pref: 
         if (pref.source == "auto") pref.detected.ifEmpty { "auto" } else pref.source
     }
     val originalOnly = s.mode == 3
-    DisposableEffect(pref.enabled, client, station.key, source, s.target, originalOnly) {
+    val model = if (originalOnly) "auto" else s.translationModel
+    DisposableEffect(pref.enabled, client, station.key, source, s.target, originalOnly, model) {
         if (pref.enabled) {
             client.subtitle.value = Subtitle()
-            client.broadcast.value = Broadcast(tap, station.name, currentTitle, source, s.target, originalOnly)
+            client.broadcast.value = Broadcast(tap, station.name, currentTitle, source, s.target, originalOnly, model)
         } else {
             client.broadcast.value = null
             client.subtitle.value = Subtitle()

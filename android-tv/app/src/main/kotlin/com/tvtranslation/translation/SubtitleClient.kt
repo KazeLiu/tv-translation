@@ -9,6 +9,9 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import com.tvtranslation.data.Settings
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
@@ -34,13 +37,22 @@ data class Broadcast(
     val source: String,
     val target: String,
     val originalOnly: Boolean,
+    val translationModel: String,
 )
 
 data class BackendHealth(
     val latencyMs: Long,
     val languages: List<String>,
     val loadedModels: List<String>,
+    val translationStatus: String,
 )
+
+val translationModels = linkedMapOf("auto" to "自动优先小模型", "opus" to "英译中专项", "m2m100" to "通用 M2M100")
+
+fun nextTranslationModel(current: String): String {
+    val keys = translationModels.keys.toList()
+    return keys[(keys.indexOf(current) + 1) % keys.size]
+}
 
 val sourceLanguages: LinkedHashMap<String, String> = linkedMapOf(
     "auto" to "自动",
@@ -74,6 +86,9 @@ private fun friendlyServerCode(code: String): String = when (code) {
     "model_pool_busy" -> "服务模型池繁忙"
     "translation_queue_full" -> "翻译队列繁忙"
     "translation_timeout" -> "翻译超时"
+    "translation_model_missing" -> "服务器未安装所选翻译包"
+    "translation_model_load_failed" -> "翻译包加载失败，请检查服务器文件"
+    "unauthorized" -> "请检查服务访问令牌"
     "translation_language_unsupported" -> "翻译引擎不支持该语种"
     "unsupported_language", "missing_model", "model_not_found" -> "服务端缺少该语种模型"
     "lid_unavailable" -> "服务端未安装语种识别"
@@ -102,11 +117,41 @@ suspend fun probeTranslationBackend(ws: String, network: NetworkSettings): Backe
                 List(arr.length()) { arr.optString(it) }.filter(String::isNotBlank)
             }.orEmpty()
             BackendHealth(
+                translationStatus = json.optJSONObject("translation")?.optJSONObject("models")?.let { models ->
+                    listOf("opus" to "英译中", "m2m100" to "通用").joinToString(" · ") { (key, name) ->
+                        val state = when (models.optString(key)) {
+                            "installed" -> "待加载"
+                            "loaded" -> "已加载"
+                            "translation_model_load_failed" -> "加载失败"
+                            else -> "未安装"
+                        }
+                        "$name$state"
+                    }
+                }.orEmpty(),
                 latencyMs = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1),
                 languages = languages,
                 loadedModels = loaded,
             )
         }
+    }
+}
+
+suspend fun previewEnglish(s: Settings): String = withContext(Dispatchers.IO) {
+    val url = backendUrl(s.ws) ?: throw IOException("请先配置翻译服务地址")
+    if (s.token.isBlank() || s.token.any { it.code !in 32..126 }) throw IOException("请检查服务访问令牌")
+    val body = JSONObject().put("source_lang", "en").put("target_lang", "zh-CN")
+        .put("translation_model", s.translationModel).put("text", "The next train arrives at noon.")
+    val request = Request.Builder()
+        .url(url.newBuilder().encodedPath("/api/translation/test").query(null).build())
+        .header("Authorization", "Bearer ${s.token}")
+        .post(body.toString().toRequestBody("application/json".toMediaType()))
+        .build()
+    s.network.transport.newBuilder().followRedirects(false).build().newCall(request).execute().use { response ->
+        val json = try { JSONObject(response.body?.string().orEmpty()) }
+            catch (_: JSONException) { throw IOException("服务未支持试译或返回无效响应") }
+        if (!response.isSuccessful) throw IOException(friendlyServerCode(json.optString("error", "HTTP ${response.code}")))
+        val translated = json.optString("translated").takeIf { it.isNotBlank() } ?: throw IOException("未收到译文")
+        "$translated · ${json.optLong("translate_ms")} ms"
     }
 }
 
@@ -191,6 +236,7 @@ class SubtitleClient(transport: OkHttpClient) {
                                     .put("epg_title", channel.title.take(256))
                                     .put("source_lang", channel.source)
                                     .put("target_lang", channel.target)
+                                    .put("translation_model", channel.translationModel)
                                     .put("transcribe_only", channel.originalOnly)
                                     .put("translate_partial", false)
                                 if (!socket.send(command.toString())) return@collectLatest

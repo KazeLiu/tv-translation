@@ -493,6 +493,12 @@ fun Quick(tv: Tv, s: Settings) {
                         }
                     }
                     item {
+                        Chip("模型 · ${translationModels[s.translationModel]}", onFocus = onActivity) {
+                            onActivity()
+                            tv.edit { it.copy(translationModel = nextTranslationModel(it.translationModel)) }
+                        }
+                    }
+                    item {
                         val isFav = station.key in s.favorites
                         Chip(
                             text = if (isFav) "★ 已收藏" else "☆ 收藏频道",
@@ -590,6 +596,8 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
     val scope = rememberCoroutineScope()
     var probeBusy by remember { mutableStateOf(false) }
     var probeStatus by remember { mutableStateOf("") }
+    var previewStatus by remember(s.ws, s.translationModel, s.token) { mutableStateOf("") }
+    var previewBusy by remember { mutableStateOf(false) }
     val sourceKeys = remember { sourceLanguages.keys.toList() }
     val targetKeys = remember { targetLanguages.keys.toList() }
 
@@ -709,7 +717,8 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
                                             val health = probeTranslationBackend(s.ws, s.network)
                                             val langs = health.languages.joinToString(" / ").ifEmpty { "无" }
                                             val loaded = health.loadedModels.joinToString(" / ").ifEmpty { "按需加载" }
-                                            probeStatus = "连接成功 · ${health.latencyMs}ms · 可用语言：$langs · 已加载：$loaded"
+                                            probeStatus = "连接成功 · ${health.latencyMs}ms · 识别 $langs · 已加载 $loaded" +
+                                                health.translationStatus.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
                                             tv.toast("服务连通 · ${health.latencyMs}ms")
                                         } catch (e: IOException) {
                                             probeStatus = "连接失败：${e.message ?: "无法到达服务端"}"
@@ -727,6 +736,32 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
                                 ) {
                                     val next = targetKeys[(targetKeys.indexOf(s.target) + 1) % targetKeys.size]
                                     tv.edit { it.copy(target = next) }
+                                }
+
+                                SettingRow(
+                                    title = "翻译模型",
+                                    subtitle = "自动模式优先使用英译中专项包。选定模型需已在服务器下载",
+                                    value = translationModels[s.translationModel] ?: "自动",
+                                ) {
+                                    tv.edit { it.copy(translationModel = nextTranslationModel(it.translationModel)) }
+                                }
+
+                                SettingRow(
+                                    title = "加载并试译英语",
+                                    subtitle = previewStatus.ifEmpty { "The next train arrives at noon." },
+                                    value = if (previewBusy) "加载中" else "试译",
+                                ) {
+                                    if (previewBusy) return@SettingRow
+                                    previewBusy = true
+                                    scope.launch {
+                                        try {
+                                            previewStatus = previewEnglish(s)
+                                        } catch (e: IOException) {
+                                            previewStatus = e.message ?: "试译失败"
+                                        } finally {
+                                            previewBusy = false
+                                        }
+                                    }
                                 }
 
                                 SettingRow(

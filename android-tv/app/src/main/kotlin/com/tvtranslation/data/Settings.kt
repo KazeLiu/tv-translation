@@ -32,6 +32,7 @@ data class Settings(
     val ws: String = "",
     val token: String = "",
     val target: String = "zh-CN",
+    val translationModel: String = "auto",
     val mode: Int = 0,
     val size: Int = 26,
     val captionBottom: Int = 25,
