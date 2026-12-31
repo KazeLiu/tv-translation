@@ -1,4 +1,17 @@
 services:
+  download-models:
+    profiles: ["tools"]
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: runtime-base
+    environment:
+      MODELS_DIR: /models
+    volumes:
+      - ./scripts/download-models.sh:/download-models.sh:ro
+      - ./models:/models
+    entrypoint: ["sh", "/download-models.sh"]
+
   tv-asr-server:
     build:
       context: ..
@@ -18,7 +31,8 @@ services:
       MAX_SESSIONS: ${MAX_SESSIONS:-4}
       ASR_THREADS_PER_MODEL: ${ASR_THREADS_PER_MODEL:-2}
       ASR_BEAM_SIZE: ${ASR_BEAM_SIZE:-4}
-      TRANSLATOR_PROVIDER: openai_compat
+      TRANSLATOR_PROVIDER: ${TRANSLATOR_PROVIDER:-local}
+      TRANSLATOR_THREADS: ${TRANSLATOR_THREADS:-2}
       TRANSLATOR_BASE_URL: ${TRANSLATOR_BASE_URL:-http://host.docker.internal:11434/v1}
       TRANSLATOR_API_KEY: ${TRANSLATOR_API_KEY:-}
       TRANSLATOR_MODEL: ${TRANSLATOR_MODEL:-qwen2.5:7b-instruct}

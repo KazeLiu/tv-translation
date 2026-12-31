@@ -1,9 +1,11 @@
+mod local;
+
 use crate::{config::Config, protocol::Channel, App};
 use lru::LruCache;
 use reqwest::{Client, Url};
 use serde_json::{json, Value};
-use std::{collections::VecDeque, sync::{Arc, atomic::Ordering::Relaxed}, time::Instant};
-use tokio::sync::mpsc::{Receiver, Sender};
+use std::{collections::VecDeque, sync::{Arc, atomic::{AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
+use tokio::{sync::mpsc::{Receiver, Sender}, time::timeout};
 
 pub struct Line {
     pub segment: u64,
@@ -15,12 +17,112 @@ pub struct Line {
 
 type History = VecDeque<(String, String)>;
 
-trait Translator {
-    async fn translate(&self, channel: &Channel, history: &History, line: &Line)
-        -> Result<String, &'static str>;
+enum Backend {
+    Local(Result<Arc<local::Model>, &'static str>),
+    OpenAi(OpenAi),
 }
 
-pub struct OpenAi {
+pub struct Engine {
+    backend: Backend,
+    timeout: Duration,
+    pub completed: AtomicU64,
+    pub failures: AtomicU64,
+    pub superseded: AtomicU64,
+    pub hits: AtomicU64,
+    pub total_ms: AtomicU64,
+    pub timeouts: AtomicU64,
+}
+
+impl Engine {
+    pub fn new(config: &Config) -> Result<Self, Box<dyn std::error::Error>> {
+        let backend = if config.provider == "local" {
+            Backend::Local(local::init(config))
+        } else {
+            Backend::OpenAi(OpenAi::new(config)?)
+        };
+        Ok(Self {
+            backend, timeout: config.timeout,
+            completed: AtomicU64::default(), failures: AtomicU64::default(),
+            superseded: AtomicU64::default(), hits: AtomicU64::default(),
+            total_ms: AtomicU64::default(),
+            timeouts: AtomicU64::default(),
+        })
+    }
+
+    pub fn languages(&self) -> &[String] {
+        match &self.backend {
+            Backend::Local(Ok(model)) => &model.languages,
+            _ => &[],
+        }
+    }
+
+    pub fn health(&self) -> Value {
+        match &self.backend {
+            Backend::Local(model) => json!({
+                "provider": "local",
+                "loaded": model.is_ok(), "error": model.as_ref().err(),
+            }),
+            Backend::OpenAi(_) => json!({"provider":"openai_compat"}),
+        }
+    }
+
+    pub fn status(&self) -> Value {
+        let mut state = self.health();
+        state["timeout_ms"] = json!(self.timeout.as_millis());
+        match &self.backend {
+            Backend::Local(_) => {
+                state["model"] = json!(local::NAME);
+                state["device"] = json!("cpu");
+                state["languages"] = json!(self.languages());
+            }
+            Backend::OpenAi(api) => state["model"] = json!(api.model),
+        }
+        state
+    }
+
+    async fn translate(&self, channel: &Channel, history: &History, line: &Line)
+        -> Result<String, &'static str>
+    {
+        let start = Instant::now();
+        let result = timeout(self.timeout, async {
+            match &self.backend {
+                Backend::Local(Ok(model)) =>
+                    model.translate(&line.source, &channel.target_lang, &line.text).await,
+                Backend::Local(Err(code)) => Err(*code),
+                Backend::OpenAi(api) => api.translate(channel, history, line).await,
+            }
+        }).await.unwrap_or(Err("translation_timeout"));
+        if result.is_ok() {
+            self.completed.fetch_add(1, Relaxed);
+            self.total_ms.fetch_add(start.elapsed().as_millis() as u64, Relaxed);
+        } else {
+            if result == Err("translation_timeout") {
+                self.timeouts.fetch_add(1, Relaxed);
+            }
+            self.failures.fetch_add(1, Relaxed);
+        }
+        result
+    }
+
+    pub async fn preview(&self, channel: &Channel, text: String) -> Result<String, &'static str> {
+        let line = Line {
+            source: channel.source_lang.clone(), text, committed: true, segment: 0, elapsed: 0,
+        };
+        if line.same_language(channel) {
+            return Ok(line.text);
+        }
+        self.translate(channel, &History::new(), &line).await
+    }
+}
+
+impl Line {
+    fn same_language(&self, channel: &Channel) -> bool {
+        self.source.eq_ignore_ascii_case(&channel.target_lang)
+            || (matches!(self.source.as_str(), "zh" | "zh-Hans") && channel.target_lang == "zh-CN")
+    }
+}
+
+struct OpenAi {
     http: Client,
     endpoint: Url,
     key: String,
@@ -40,9 +142,7 @@ impl OpenAi {
             model: config.model.clone(),
         })
     }
-}
 
-impl Translator for OpenAi {
     async fn translate(&self, channel: &Channel, history: &History, line: &Line)
         -> Result<String, &'static str> {
         let input = json!({
@@ -80,34 +180,49 @@ pub async fn run(app: Arc<App>, channel: Arc<Channel>, mut queue: Receiver<Line>
     let mut history = History::new();
     let mut cache = LruCache::<String, String>::new(256usize.try_into().unwrap());
     let mut next = queue.recv().await;
-    while let Some(line) = next {
+    'lines: while let Some(line) = next {
         let start = Instant::now();
-        let same_language = line.source.eq_ignore_ascii_case(&channel.target_lang)
-            || (matches!(line.source.as_str(), "zh" | "zh-Hans") && channel.target_lang == "zh-CN");
-        let result = if same_language {
+        let mut committed = line.committed;
+        let result = if line.same_language(&channel) {
             Ok(line.text.clone())
         } else if let Some(hit) = cache.get(&line.text) {
+            app.translator.hits.fetch_add(1, Relaxed);
             Ok(String::clone(hit))
         } else {
             let request = app.translator.translate(&channel, &history, &line);
-            tokio::select! {
-                // A newer draft or a commit supersedes an unfinished draft.
-                incoming = queue.recv(), if !line.committed => {
-                    next = incoming;
-                    continue;
+            tokio::pin!(request);
+            loop {
+                tokio::select! {
+                    incoming = queue.recv() => {
+                        let Some(newer) = incoming else { return };
+                        // TV accepts only the newest commit. Drafts never displace a commit.
+                        if newer.committed && newer.segment == line.segment && newer.text == line.text {
+                            committed = true;
+                            continue;
+                        }
+                        app.translator.superseded.fetch_add(1, Relaxed);
+                        if newer.committed || !committed {
+                            next = Some(newer);
+                            continue 'lines;
+                        }
+                    }
+                    result = &mut request => break result,
                 }
-                result = request => result,
             }
         };
         let message = match result {
             Ok(translated) => {
                 let ms = start.elapsed().as_millis();
-                if line.committed {
+                if committed || matches!(&app.translator.backend, Backend::Local(_)) {
                     cache.put(line.text.clone(), translated.clone());
-                    if history.len() == 4 {
-                        history.pop_front();
+                }
+                if committed {
+                    if matches!(&app.translator.backend, Backend::OpenAi(_)) {
+                        if history.len() == 4 {
+                            history.pop_front();
+                        }
+                        history.push_back((line.text, translated.clone()));
                     }
-                    history.push_back((line.text, translated.clone()));
                     json!({"type":"subtitle.translated", "generation":channel.generation,
                         "segment_id":line.segment, "translated":translated, "translate_ms":ms})
                 } else {
@@ -115,10 +230,7 @@ pub async fn run(app: Arc<App>, channel: Arc<Channel>, mut queue: Receiver<Line>
                         "text":line.text, "translated":translated, "asr_ms":line.elapsed, "translate_ms":ms})
                 }
             }
-            Err(code) => {
-                app.failures.fetch_add(1, Relaxed);
-                json!({"type":"error", "generation":channel.generation, "segment_id":line.segment, "code":code})
-            }
+            Err(code) => json!({"type":"error", "generation":channel.generation, "segment_id":line.segment, "code":code})
         };
         if output.send(message).await.is_err() {
             return;

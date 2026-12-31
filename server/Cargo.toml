@@ -6,8 +6,11 @@ publish = false
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
+ct2rs-sys = { version = "0.12", default-features = false, features = ["ruy", "openmp-runtime-comp"] }
 lru = "0.16"
+opencc-fmmseg = "0.13.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+sentencepiece = { version = "0.14", features = ["static"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tinyasr = { git = "https://github.com/dkaraush/tinyasr.git", rev = "c2e03f26442ab2e4b9e14c3919a85eede2f86d84" }

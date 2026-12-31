@@ -39,4 +39,9 @@ SOFTWARE.
 - [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/LICENSE) 采用 Apache License 2.0。Rust 构建使用 [Cargo.toml](server/Cargo.toml) 指定的 Git 提交。
 - 模型下载脚本从 [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) 获取语音识别、语言检测和语音活动检测文件。模型文件未随本仓库分发。
 
+## 本地翻译
+
+- [M2M100 418M](https://huggingface.co/facebook/m2m100_418M) 的 [INT8 转换包](https://huggingface.co/mydubber-org/m2m100-418M-ct2-int8/tree/71ff251591f41fa743595db5577a144460d77296) 来自 mydubber-org。下载脚本同时获取该版本的 [LICENSE](https://huggingface.co/mydubber-org/m2m100-418M-ct2-int8/blob/71ff251591f41fa743595db5577a144460d77296/LICENSE)，仓库和服务镜像不附带权重。
+- 本地推理使用 [CTranslate2](https://github.com/OpenNMT/CTranslate2)、[ct2rs-sys](https://github.com/jkawamoto/ctranslate2-rs)、[SentencePiece](https://github.com/google/sentencepiece) 及其 [Rust 绑定](https://crates.io/crates/sentencepiece)，中文字形转换使用 [opencc-fmmseg](https://crates.io/crates/opencc-fmmseg) 的内置词典。
+
 更多依赖见 [Android 构建配置](android-tv/app/build.gradle.kts) 和 [Rust 依赖锁文件](server/Cargo.lock)。

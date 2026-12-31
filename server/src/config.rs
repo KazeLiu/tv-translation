@@ -9,6 +9,8 @@ pub struct Config {
     pub threads: usize,
     pub beam: usize,
     pub workers: usize,
+    pub provider: String,
+    pub translation_threads: usize,
     pub base_url: String,
     pub api_key: String,
     pub model: String,
@@ -31,8 +33,9 @@ impl Config {
         if token.trim().is_empty() || token == "change-me-to-secret" {
             return Err("Set AUTH_TOKEN to a private nonempty value".into());
         }
-        if setting("TRANSLATOR_PROVIDER", "openai_compat") != "openai_compat" {
-            return Err("Unsupported TRANSLATOR_PROVIDER, expected openai_compat".into());
+        let provider = setting("TRANSLATOR_PROVIDER", "local");
+        if !matches!(provider.as_str(), "local" | "openai_compat") {
+            return Err("TRANSLATOR_PROVIDER must be local or openai_compat".into());
         }
         Ok(Self {
             bind: setting("BIND_ADDR", "0.0.0.0:18080"),
@@ -44,6 +47,8 @@ impl Config {
             threads: number("ASR_THREADS_PER_MODEL", 2, 128)?,
             beam: number("ASR_BEAM_SIZE", 4, 32)?,
             workers: number("MAX_SESSIONS", 4, 128)?,
+            provider,
+            translation_threads: number("TRANSLATOR_THREADS", 2, 128)?,
             base_url: setting("TRANSLATOR_BASE_URL", "http://host.docker.internal:11434/v1"),
             api_key: setting("TRANSLATOR_API_KEY", ""),
             model: setting("TRANSLATOR_MODEL", "qwen2.5:7b-instruct"),

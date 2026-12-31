@@ -2,9 +2,9 @@
 
 在 Android TV 上看直播，给没有字幕的节目加上实时字幕。可以给中文新闻配普通话听写字幕，也可以把外语节目翻译成中文，原文和译文一起看。
 
-电视通过 Media3 播放你自己的直播源。启用字幕后，播放器把已经解码的声音发送给局域网里的 Rust 服务，后端无需再次连接直播源。普通话听写可以完全在本地完成。跨语言翻译支持 Ollama、vLLM 或其他提供 OpenAI 兼容接口的服务。
+电视通过 Media3 播放你自己的直播源。启用字幕后，播放器把已经解码的声音发送给局域网里的 Rust 服务，后端无需再次连接直播源。默认由 TinyASR 听写、M2M100 在同一进程内用 CPU 翻译。模型下载后两步均可离线运行，无需翻译 API 密钥、Python 或显卡直通。
 
-**开发进度**　Android Debug APK 和 Rust Release 已构建成功。已在 MuMu 上用 CCTV-13 验证直播取音、普通话听写和字幕显示，长时间播放稳定性仍待验证。
+**开发进度**　此前已在 MuMu 上用 CCTV-13 验证直播取音、普通话听写和字幕显示。内置翻译版本的镜像构建、实际译文、延迟和长时间播放稳定性待验证。
 
 ## 选择使用方式
 
@@ -12,7 +12,7 @@
 | --- | --- |
 | 看直播、收藏频道、查看节目单 | Android TV 客户端和自己的 M3U 或 TVBox 订阅，节目单可选 |
 | 给普通话节目加中文字幕 | 再部署识别服务，下载 `zh` 模型，无需翻译 API 密钥 |
-| 看外语节目和双语字幕 | 下载对应源语言模型，配置翻译服务 |
+| 看外语节目和双语字幕 | 下载对应源语言的听写模型和一份共用的翻译模型 |
 
 仓库不提供频道列表、直播源或模型权重。只看直播可以直接跳到 [Android TV](#android-tv)。
 
@@ -38,15 +38,61 @@ curl -fsS http://127.0.0.1:18080/healthz
 
 字幕默认距画面底部 25%，便于避开新闻条。可用电视快捷菜单或「翻译与字幕」中的「字幕距底部」以 5% 为单位调节，手机配置页支持输入 5% 到 45% 之间的整数。
 
-## 添加其他语言和翻译
+## 离线翻译
 
-例如，给现有服务加入日语、英语和韩语模型，在项目根目录执行下面的命令。
+### Windows Docker 快速开始
 
-```sh
-sh docker/scripts/download-models.sh ja en ko
+在使用 Linux 容器的 Docker 主机上，从仓库根目录打开 PowerShell。首次使用时复制配置，已有配置可直接保留。
+
+```powershell
+if (!(Test-Path docker/.env)) { Copy-Item docker/.env.example docker/.env }
 ```
 
-在 `docker/.env` 设置下列参数。翻译服务和模型需要单独准备。
+编辑 `docker/.env`，设置私密的 `AUTH_TOKEN`。预热语言可填 `PRELOAD_LANGS=ja,en,ko`，也可以留空。确认 `TRANSLATOR_PROVIDER=local`，然后执行以下命令。
+
+```powershell
+docker compose --env-file docker/.env -f docker/docker-compose.yml run --rm --build download-models ja en ko zh translation
+docker compose --env-file docker/.env -f docker/docker-compose.yml up -d --build
+Invoke-RestMethod http://127.0.0.1:18080/healthz | ConvertTo-Json -Depth 4
+```
+
+下载容器只在手动运行时写入 `docker/models`，服务容器以只读方式挂载该目录。看到 `translation.loaded` 为 `true` 后，在电视端设置源语言（日、英、韩或自动），目标选 `zh-CN`，字幕样式选双语或译文。仅原文模式跳过翻译。
+
+### Linux / WSL 或已有听写服务
+
+下载所需的识别包，并用 `translation` 指定翻译包。已有对应语音模型时可以单独执行 `sh docker/scripts/download-models.sh translation`。
+
+```sh
+sh docker/scripts/download-models.sh ja en ko translation
+docker compose --env-file docker/.env -f docker/docker-compose.yml up -d --build --force-recreate
+```
+
+### 配置和行为
+
+- 翻译包为 [M2M100 418M 的 CTranslate2 INT8 转换版](https://huggingface.co/mydubber-org/m2m100-418M-ct2-int8/tree/71ff251591f41fa743595db5577a144460d77296)，文件共约 496 MB。脚本校验 SHA-256。已存在的文件校验失败时会停止，请核对报错文件后移走损坏的副本再下载。
+- 服务启动时从 `/models/m2m100-418m-int8` 加载一份常驻权重，所有频道共享。默认 `TRANSLATOR_THREADS=2`，同时执行一次推理。`TRANSLATOR_TIMEOUT_MS=4000` 包含等待推理的时间。超时、缺少模型或加载失败时保留原文，不自动请求外部服务。
+- Rust 服务通过本地绑定调用 CTranslate2 和 SentencePiece。Dockerfile 已包含编译环境。直接编译服务源码时，需准备 CMake 3.24 或更高版本、C++17 编译器和 OpenMP 运行库。
+- 翻译按句进行。支持的语言取自模型词表，中文译文按 `zh-CN` 或 `zh-TW` 转换字形。粤语 `yue` 可听写，当前翻译包没有对应的独立语言标记，跨语言翻译会报告 `translation_language_unsupported`。
+- 本地跨语言翻译优先采用识别器的自然句界。连续播报超过约 4 秒后尝试在停顿处分段，6 秒后缩短停顿要求，约 9 秒强制收句，可能在词中间切开。新定稿会取代尚未完成的旧句。草稿翻译只在客户端请求 `translate_partial` 时启用，使用 TinyASR 二次解码的前缀。当前电视客户端默认只请求定稿翻译。
+
+### 不连接电视单独试译
+
+以下接口使用 `Authorization: Bearer <AUTH_TOKEN>`。PowerShell 示例从当前进程的 `AUTH_TOKEN` 环境变量读取令牌，Docker 的 `.env` 文件不会自动设置该变量。
+
+```powershell
+$headers = @{ Authorization = "Bearer $env:AUTH_TOKEN" }
+$api = "http://127.0.0.1:18080/api/translation"
+Invoke-RestMethod "$api/status" -Headers $headers
+Invoke-RestMethod "$api/languages" -Headers $headers
+$body = @{ source_lang = 'en'; target_lang = 'zh-CN'; text = 'The next train arrives at noon.' } | ConvertTo-Json
+Invoke-RestMethod "$api/test" -Method Post -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+```
+
+`live_sources` 是已安装的识别语言与本地翻译语言的交集，`model_languages` 是翻译模型的基础语种。试译需明确指定源语言，文本最多 4096 字节，响应含 `translated` 和 `translate_ms`。同语种直接返回原文，检查翻译时请用不同的源语言和目标语言。
+
+### 已有外部翻译配置的迁移
+
+旧版 Compose 固定使用外部接口。升级后默认使用本地模型，即使保留了旧地址或密钥也不会请求该地址。需要继续使用原服务时，显式设置 `TRANSLATOR_PROVIDER=openai_compat`，并按下表配置。
 
 | 变量 | 用法 |
 | --- | --- |
@@ -62,13 +108,15 @@ sh docker/scripts/download-models.sh ja en ko
 docker compose --env-file docker/.env -f docker/docker-compose.yml up -d --force-recreate
 ```
 
-- 默认下载日语、英语/俄语/乌克兰语、韩语、中文、粤语模型以及 Silero VAD 和 TinyLID。可用 `sh docker/scripts/download-models.sh ja en ko fr-de` 选择模型包。脚本跳过已有文件。可选文件名见 [TinyASR 模型目录](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models)。
+### 服务运行说明
+
+- 下载脚本无参数时只下载日语、英语/俄语/乌克兰语、韩语、中文、粤语识别模型以及 Silero VAD 和 TinyLID。可用 `sh docker/scripts/download-models.sh ja en ko fr-de` 选择模型包。脚本跳过已有的识别文件。可选文件名见 [TinyASR 模型目录](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models)。
 - 启动时扫描挂载目录。补充模型后需重启服务。只下载部分模型时同步调整 `PRELOAD_LANGS`，留空表示不预热。预热模型缺失时服务会报告配置错误。
 - `MAX_LOADED_MODELS` 按模型文件计数，默认 4。达到上限时淘汰最近最少使用的空闲模型，全部占用时返回 `model_pool_busy`。空闲约 15 分钟后释放。每个 WebSocket 连接占一个推理工作位，`MAX_SESSIONS` 默认为 4。
-- `GET /healthz` 返回已安装语种和当前加载的模型名。健康检查不验证翻译密钥或模型输出。`GET /metrics` 提供工作位、模型数量、收到和处理的音频帧数、服务端队列丢帧数、识别耗时、字幕事件数和翻译错误计数。计数从进程启动时累计，字幕事件包含草稿和定稿。
+- `GET /healthz` 返回识别语种、已加载的识别包和翻译状态。顶层 `status` 表示听写服务存活，翻译模型缺失时仍可听写。健康检查不验证模型输出。`GET /metrics` 除识别指标外，还提供翻译成功、错误、超时、缓存命中、被取代的任务数和成功请求累计耗时。计数从进程启动时累计，翻译请求含独立试译，直接返回原文和缓存命中不计入推理成功次数。
 - 电视调试信息里的「取音至回包」从播放器取出音频开始，计到收到对应识别事件为止。它不包含视频缓冲和字幕绘制时间。
 - [WebSocket 协议](server/src/protocol.rs)使用递增的 `generation` 区分频道和线路，以 `segment_id` 匹配定稿和译文。每个音频包包含 16 字节帧头和 40 毫秒的 16 kHz 单声道 PCM。翻译队列满时定稿携带 `translation_error`，保留原文。
-- 推理库固定在 [dkaraush/tinyasr 的 c2e03f2](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84)。首次构建需要访问 GitHub 和 crates.io。运行容器不包含模型或翻译引擎。
+- 识别库固定在 [dkaraush/tinyasr 的 c2e03f2](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84)。首次构建需要访问 GitHub 和 crates.io。镜像内置翻译引擎，模型单独下载。
 
 ## Android TV
 
@@ -110,7 +158,7 @@ Windows 下改用 `.\gradlew.bat :app:assembleDebug`。安装包位于 `android-
 
 ## 数据流与隐私
 
-直播地址由电视保存。开启翻译后，电视将音频、频道名和当前节目名发送到识别服务。跨语言翻译会把字幕文本、最近四组原译文、频道名和节目名发送给你选定的翻译接口。需要把这些内容保留在局域网内时，请使用本地翻译服务。
+直播地址由电视保存。开启字幕后，电视将音频、频道名和当前节目名发送到识别服务。默认本地模式在服务进程内翻译当前句。显式开启 `openai_compat` 后，跨语言翻译才会把字幕文本、最近四组原译文、频道名和节目名发送给配置的翻译接口。
 
 ## 构建与更新
 

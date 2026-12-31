@@ -57,6 +57,8 @@ struct Active {
     source: String,
     segment: u64,
     draft_after: u64,
+    last_draft: String,
+    latest_pts: u64,
     latest: String,
 }
 
@@ -73,6 +75,7 @@ impl Active {
         let (input, audio) = broadcast::channel(64);
         let (output, notices) = mpsc::channel(32);
         jobs.try_send(Stream {
+            translation_languages: app.translator.languages().to_vec(),
             channel: channel.clone(), metrics: app.metrics.clone(), input: audio, output,
         }).ok()?;
         let (lines, queue) = mpsc::channel(8);
@@ -81,6 +84,7 @@ impl Active {
         Some(Self {
             source: channel.source_lang.clone(), channel, input, notices, lines, results, task,
             segment: 0, draft_after: 0, latest: String::new(),
+            last_draft: String::new(), latest_pts: 0,
         })
     }
 
@@ -89,11 +93,15 @@ impl Active {
         loop {
             tokio::select! {
                 result = self.results.recv() => {
-                    let result = result?;
+                    let mut result = result?;
                     // Late drafts must never roll back a newer partial or a final line.
-                    if result["type"] == "subtitle.partial"
-                        && (result["segment_id"] != self.segment || result["text"] != self.latest) {
-                        continue;
+                    if result["type"] == "subtitle.partial" {
+                        if result["segment_id"] != self.segment || result["text"] != self.last_draft
+                            || !self.latest.starts_with(&self.last_draft) {
+                            continue;
+                        }
+                        result["text"] = json!(self.latest);
+                        result["pts_ms"] = json!(self.latest_pts);
                     }
                     return Some(result);
                 }
@@ -103,20 +111,30 @@ impl Active {
                         self.source = lang.clone();
                         return Some(json!({"type":"lang.detected","generation":generation,"lang":lang,"confidence":confidence}));
                     }
-                    Notice::Caption { segment, pts, text, elapsed, committed } => {
+                    Notice::Caption { segment, pts, text, draft, elapsed, committed } => {
                         if segment != self.segment {
                             self.segment = segment;
+                            self.last_draft.clear();
                             self.draft_after = pts.saturating_add(2500);
                         }
+                        self.latest_pts = pts;
                         self.latest = if committed { String::new() } else { text.clone() };
                         let mut event = json!({
                             "type": if committed { "subtitle.commit" } else { "subtitle.partial" },
                             "generation":generation, "segment_id":segment, "text":text,
                             "asr_ms":elapsed, "pts_ms":pts,
                         });
-                        let draft_due = self.channel.translate_partial && pts >= self.draft_after && self.lines.capacity() > 1;
-                        if !self.channel.transcribe_only && (committed || draft_due) {
-                            self.draft_after = pts.saturating_add(1000);
+                        let candidate = if committed {
+                            Some(text)
+                        } else {
+                            draft.filter(|prefix| pts >= self.draft_after && self.lines.capacity() > 1
+                                && !prefix.is_empty() && *prefix != self.last_draft)
+                        };
+                        if let Some(text) = candidate.filter(|_| !self.channel.transcribe_only) {
+                            if !committed {
+                                self.last_draft.clone_from(&text);
+                                self.draft_after = pts.saturating_add(1000);
+                            }
                             let line = Line { segment, source:self.source.clone(), text, committed, elapsed };
                             if self.lines.try_send(line).is_err() && committed {
                                 event["translation_error"] = json!("translation_queue_full");

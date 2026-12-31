@@ -21,6 +21,7 @@ pub enum Notice {
         segment: u64,
         pts: u64,
         text: String,
+        draft: Option<String>,
         elapsed: u128,
         committed: bool,
     },
@@ -29,6 +30,7 @@ pub enum Notice {
 
 pub struct Stream {
     pub channel: Arc<Channel>,
+    pub translation_languages: Vec<String>,
     pub metrics: Arc<Metrics>,
     pub input: Receiver<Frame>,
     pub output: Sender<Notice>,
@@ -48,7 +50,7 @@ impl SpeechWindow {
         Self { vad: VadState::new(), samples: Vec::with_capacity(1152), frames: 0, quiet: 0 }
     }
 
-    fn should_finish(&mut self, pool: &ModelPool, chunk: &[f32]) -> bool {
+    fn should_finish(&mut self, pool: &ModelPool, chunk: &[f32], translating: bool) -> bool {
         self.frames += 1;
         self.samples.extend_from_slice(chunk);
         for block in self.samples.chunks_exact(512) {
@@ -56,9 +58,10 @@ impl SpeechWindow {
         }
         self.samples.drain(..self.samples.len() / 512 * 512);
         // 40 ms per packet, 32 ms per VAD block. Allow shorter pauses as the sentence grows.
-        (self.frames >= 150 && self.quiet >= 5)
-            || (self.frames >= 225 && self.quiet >= 2)
-            || self.frames >= 300
+        let (first, second, limit) = if translating { (100, 150, 225) } else { (150, 225, 300) };
+        (self.frames >= first && self.quiet >= 5)
+            || (self.frames >= second && self.quiet >= 2)
+            || self.frames >= limit
     }
 }
 
@@ -132,7 +135,12 @@ impl Stream {
             Ok::<_, &'static str>(session)
         };
         let mut session = new_session()?;
-        let mut window = chinese.then(SpeechWindow::new);
+        let source = lang.split('-').next().unwrap_or_default();
+        let target = channel.target_lang.split('-').next().unwrap_or_default();
+        let translating = !channel.transcribe_only && source != target
+            && self.translation_languages.iter().any(|s| s == source)
+            && self.translation_languages.iter().any(|s| s == target);
+        let mut window = (chinese || translating).then(SpeechWindow::new);
         let mut segment = 1;
         loop {
             if audio.is_empty() {
@@ -147,7 +155,7 @@ impl Stream {
                 let start = Instant::now();
                 let mut events = session.push(chunk);
                 if let Some(window) = &mut window {
-                    let due = window.should_finish(pool, chunk);
+                    let due = window.should_finish(pool, chunk, translating);
                     if events.iter().any(|event| matches!(event, Event::Commit(_))) {
                         window.frames = 0;
                     } else if due {
@@ -160,23 +168,23 @@ impl Stream {
                 self.metrics.busy_us.fetch_add(elapsed.as_micros() as u64, Relaxed);
                 self.metrics.processed.fetch_add(1, Relaxed);
                 for event in events {
-                    let (words, committed) = match event {
+                    let (words, committed, draft) = match event {
                         Event::Partial { mut open, tail } => {
+                            // TinyASR has re-decoded the open words. The streaming tail can still change.
+                            let draft = (channel.translate_partial && !open.is_empty())
+                                .then(|| join(&open, chinese));
                             open.extend(tail);
-                            (open, false)
+                            (open, false, draft)
                         }
-                        Event::Commit(words) => (words, true),
+                        Event::Commit(words) => (words, true, None),
                         _ => continue,
                     };
-                    let mut text = join(words);
-                    if chinese && text.contains("个100分点") {
-                        text = text.replace("个100分点", "个百分点");
-                    }
+                    let text = join(&words, chinese);
                     if text.is_empty() {
                         continue;
                     }
                     self.emit(Notice::Caption {
-                        segment, pts, text, committed, elapsed: elapsed.as_millis(),
+                        segment, pts, text, draft, committed, elapsed: elapsed.as_millis(),
                     })?;
                     self.metrics.captions.fetch_add(1, Relaxed);
                     if committed {
@@ -189,13 +197,16 @@ impl Stream {
     }
 }
 
-fn join(words: Vec<Word>) -> String {
+fn join(words: &[Word], chinese: bool) -> String {
     let mut text = String::new();
     for word in words {
         if !word.join && !text.is_empty() {
             text.push(' ');
         }
         text.push_str(&word.text);
+    }
+    if chinese && text.contains("个100分点") {
+        text = text.replace("个100分点", "个百分点");
     }
     text
 }
