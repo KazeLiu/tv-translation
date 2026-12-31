@@ -1,3 +1,0 @@
-# CTranslate2 builds with /MT on MSVC. SentencePiece and Rust must use the same CRT.
-[target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
