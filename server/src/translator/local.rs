@@ -5,6 +5,7 @@ use sentencepiece::SentencePieceProcessor;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::{sync::atomic::{AtomicU64, Ordering::Relaxed}, time::Instant};
 use std::{fs, path::{Path, PathBuf}, sync::{Arc, OnceLock}};
 use tokio::sync::{Semaphore, oneshot};
 
@@ -71,6 +72,8 @@ pub struct Catalog {
     slot: Arc<Semaphore>,
     threads: usize,
     glossary: Result<Glossary, Failure>,
+    pub wait_us: AtomicU64,
+    pub load_us: AtomicU64,
 }
 
 fn read_languages(path: &Path) -> Result<Vec<String>, LoadError> {
@@ -109,7 +112,11 @@ impl Catalog {
             eprintln!("Cannot read en-zh.json: {error}");
             "translation_glossary_invalid"
         });
-        Self { opus, multi, languages, slot: Arc::new(Semaphore::new(1)), threads: config.translation_threads, glossary }
+        Self {
+            opus, multi, languages, slot: Arc::new(Semaphore::new(1)),
+            threads: config.translation_threads, glossary,
+            wait_us: AtomicU64::default(), load_us: AtomicU64::default(),
+        }
     }
 
     pub fn health(&self) -> Value {
@@ -157,7 +164,9 @@ impl Catalog {
         let traditional = matches!(target, "zh-TW" | "zh-Hant" | "zh-HK");
         let text = text.to_owned();
         let catalog = self.clone();
+        let queued = Instant::now();
         let slot = self.slot.clone().acquire_owned().await.map_err(|_| "translation_unavailable")?;
+        self.wait_us.fetch_add(queued.elapsed().as_micros() as u64, Relaxed);
         let (tx, rx) = oneshot::channel::<Result<String, Failure>>();
         tokio::task::spawn_blocking(move || {
             // Keep the slot until native inference exits, even if the channel switches.
@@ -165,7 +174,10 @@ impl Catalog {
             if tx.is_closed() { return; }
             let result = catalog.select(preference, &source, &dest).and_then(|(pkg, opus)| {
                 let model = pkg.model.get_or_init(|| {
-                    Model::load(&pkg.path, catalog.threads, opus).map_err(|error| {
+                    let start = Instant::now();
+                    let result = Model::load(&pkg.path, catalog.threads, opus);
+                    catalog.load_us.fetch_add(start.elapsed().as_micros() as u64, Relaxed);
+                    result.map_err(|error| {
                         eprintln!("Cannot load {}: {error}", pkg.path.display());
                         "translation_model_load_failed"
                     })

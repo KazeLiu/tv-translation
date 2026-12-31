@@ -22,6 +22,8 @@ enum Backend {
     OpenAi(OpenAi),
 }
 
+const BUCKETS_MS: [u64; 8] = [100, 250, 500, 750, 1000, 1500, 2500, 4000];
+
 pub struct Engine {
     backend: Backend,
     timeout: Duration,
@@ -31,6 +33,7 @@ pub struct Engine {
     pub hits: AtomicU64,
     pub total_ms: AtomicU64,
     pub timeouts: AtomicU64,
+    durations: [AtomicU64; BUCKETS_MS.len()],
 }
 
 impl Engine {
@@ -46,7 +49,25 @@ impl Engine {
             superseded: AtomicU64::default(), hits: AtomicU64::default(),
             total_ms: AtomicU64::default(),
             timeouts: AtomicU64::default(),
+            durations: Default::default(),
         })
+    }
+
+    pub fn latency_metrics(&self) -> String {
+        let mut out = String::from("# TYPE tv_translation_duration_seconds histogram\n");
+        for (ms, count) in BUCKETS_MS.iter().zip(&self.durations) {
+            out.push_str(&format!("tv_translation_duration_seconds_bucket{{le=\"{}\"}} {}\n",
+                *ms as f64 / 1000.0, count.load(Relaxed)));
+        }
+        let n = self.completed.load(Relaxed);
+        out.push_str(&format!(
+            "tv_translation_duration_seconds_bucket{{le=\"+Inf\"}} {n}\ntv_translation_duration_seconds_count {n}\ntv_translation_duration_seconds_sum {}\n",
+            self.total_ms.load(Relaxed) as f64 / 1000.0));
+        if let Backend::Local(catalog) = &self.backend {
+            out.push_str(&format!("tv_translation_queue_seconds_total {}\ntv_translation_load_seconds_total {}\n",
+                catalog.wait_us.load(Relaxed) as f64 / 1e6, catalog.load_us.load(Relaxed) as f64 / 1e6));
+        }
+        out
     }
 
     pub fn languages(&self) -> &[String] {
@@ -104,8 +125,14 @@ impl Engine {
             }
         }).await.unwrap_or(Err("translation_timeout"));
         if result.is_ok() {
+            let elapsed = start.elapsed();
+            for (limit, count) in BUCKETS_MS.iter().zip(&self.durations) {
+                if elapsed <= Duration::from_millis(*limit) {
+                    count.fetch_add(1, Relaxed);
+                }
+            }
             self.completed.fetch_add(1, Relaxed);
-            self.total_ms.fetch_add(start.elapsed().as_millis() as u64, Relaxed);
+            self.total_ms.fetch_add(elapsed.as_millis() as u64, Relaxed);
         } else {
             if result == Err("translation_timeout") {
                 self.timeouts.fetch_add(1, Relaxed);

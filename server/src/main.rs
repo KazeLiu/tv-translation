@@ -119,7 +119,7 @@ async fn metrics(State(app): State<Arc<App>>) -> String {
         app.translator.hits.load(Relaxed),
         app.translator.superseded.load(Relaxed),
         app.translator.timeouts.load(Relaxed),
-    )
+    ) + &app.translator.latency_metrics()
 }
 
 #[tokio::main]

@@ -112,6 +112,28 @@ Invoke-RestMethod "$api/test" -Method Post -Headers $headers -ContentType 'appli
 
 `live_sources` 是能用于翻译的已安装识别语种，`model_languages` 是已安装翻译模型涉及的语种，不代表任意方向都可翻译。试译需明确指定源语言，文本最多 4096 字节，响应含 `translated` 和 `translate_ms`。同语种直接返回原文，检查翻译时请用不同的源语言和目标语言。
 
+### CPU 选型与延迟排查
+
+Windows 原生 Release、Ryzen 7 5800H、OPUS-MT INT8、单客户端串行试译。每次启动先翻译火车到站提示，再用同一组 6 句英文短句测热推理。下表为单轮服务端耗时，包含本地分词和中文转换，不含听写、网络和电视绘制。
+
+| 翻译线程 | 首次请求 | 热请求平均 | 热请求范围 |
+| --- | ---: | ---: | ---: |
+| 2 | 1854 ms | 962 ms | 880–1119 ms |
+| 4 | 1464 ms | 556 ms | 532–627 ms |
+
+本轮保持 CPU 推理，未集成 CUDA。新建 `.env` 的示例用 4 线程，未配置时仍为 2。已有设置不自动更改。i3-12300T 上可分别比较 2 和 4，关注实际播放时的丢帧和超时。先在电视上试译一次可以提前加载模型。默认超时 4 秒，通用模型在本次笔记本上冷启动试译曾耗时 5.3 秒，选用该包时可按服务器实测调高超时。
+
+`/metrics` 中 `tv_translation_duration_seconds` 为成功请求累计直方图，含冷启动。观察 `tv_translation_queue_seconds_total`（取得工作位前累计等待）、`tv_translation_load_seconds_total`（模型加载累计耗时）、`tv_translation_timeouts_total`、`tv_asr_dropped_frames_total` 的增量以区分排队、首次加载和算力不足。因超时或被取代而未取得工作位的等待不计入累计等待时间。
+
+### 给其他服务器的模型安装说明
+
+1. 保留现有 `docker/.env`、模型和令牌。先查看 `/healthz` 的 `languages` 与 `translation.models`。以下命令在仓库根目录运行，要求 Docker Compose 使用 Linux 容器。
+2. 只选需要的语种。当前集成的专项包为英语到中文的 `en-zh`。日、韩、葡到中文可共用一个 `translation` 包，分别配套 TinyASR 识别包 `ja`、`ko`、`pt`。葡萄牙语映射到 `en-es-it-pt`。下载脚本会验证通用翻译包，已有文件不重复下载。运行前请核对 [TinyASR 现有文件名](https://huggingface.co/TelegramMessenger/TinyASR/tree/main/models)，不要将其他模型改名当作专项包。
+3. 例如只添加日语，执行 `docker compose --env-file docker/.env -f docker/docker-compose.yml run --rm --build download-models ja translation`。需要韩语或葡语时把 `ja` 换成 `ko` 或 `pt`。三者都需要时可以一次传入 `ja ko pt translation`。
+4. 设置 `TRANSLATOR_PROVIDER=local`。预热语言只填实际安装的听写语言，或留空。执行 `docker compose --env-file docker/.env -f docker/docker-compose.yml up -d --build --force-recreate tv-asr-server`，等待健康检查通过。
+5. 确认 `translation.models.m2m100` 为 `installed` 或 `loaded`。按上面的接口示例传入对应源语言、真实文本、目标 `zh-CN` 和 `translation_model=m2m100`。核对译文和耗时，复查健康状态变为 `loaded`。电视选“自动优先小模型”或“通用 M2M100”。语种未列在电视手动菜单时，选自动识别。
+6. 专项模型有各自的分词器、词表、方向和语言标记。日、韩、葡的独立专项包尚未适配，不能仅靠放入权重自动添加。上述三个语向是服务器接入步骤，本轮实测限于英文到中文。
+
 ### 已有外部翻译配置的迁移
 
 旧版 Compose 固定使用外部接口。升级后默认使用本地模型，即使保留了旧地址或密钥也不会请求该地址。需要继续使用原服务时，显式设置 `TRANSLATOR_PROVIDER=openai_compat`，并按下表配置。
