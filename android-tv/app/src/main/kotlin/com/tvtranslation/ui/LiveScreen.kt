@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -26,8 +25,11 @@ import androidx.media3.common.util.UnstableApi
 import com.tvtranslation.data.*
 import com.tvtranslation.player.LiveVideo
 import com.tvtranslation.player.PcmTap
+import com.tvtranslation.player.PlaybackController
 import com.tvtranslation.system.Journal
 import com.tvtranslation.translation.*
+import com.tvtranslation.webserver.RemoteBridge
+import com.tvtranslation.webserver.RemoteStatus
 import kotlinx.coroutines.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
@@ -36,19 +38,36 @@ import kotlin.math.abs
 
 enum class Panel { None, Channels, Quick, Settings }
 
+data class CatchupSession(
+    val station: Station,
+    val programme: Programme,
+    val routeIndex: Int,
+    val url: String,
+)
+
+@UnstableApi
 class Tv(val context: Context, private val scope: CoroutineScope) {
     var panel by mutableStateOf(Panel.None)
     var settingsCategory by mutableIntStateOf(0)
+    var channelsInitialColumn by mutableIntStateOf(1)
     var stations by mutableStateOf(emptyList<Station>())
+    var discoveredEpgUrl by mutableStateOf("")
     var guide by mutableStateOf<Guide>(emptyMap())
     var index by mutableIntStateOf(0)
     var line by mutableIntStateOf(0)
+    var zapIndex by mutableStateOf<Int?>(null)
+    var previousStationKey by mutableStateOf("")
+    var catchup by mutableStateOf<CatchupSession?>(null)
+    var replayHudVisible by mutableStateOf(false)
+    var replayHudTick by mutableIntStateOf(0)
     var attempt by mutableIntStateOf(0)
     var refresh by mutableIntStateOf(0)
     var checkUpdate by mutableIntStateOf(0)
     var loadingCatalog by mutableStateOf(false)
+    var loadingGuide by mutableStateOf(false)
     var catalogError by mutableStateOf("")
     var buffering by mutableStateOf(false)
+    var bufferingSince by mutableLongStateOf(0L)
     var playbackError by mutableStateOf("")
     var autoFailCount by mutableIntStateOf(0)
     var banner by mutableStateOf(false)
@@ -60,12 +79,19 @@ class Tv(val context: Context, private val scope: CoroutineScope) {
     var toastTick by mutableIntStateOf(0)
     var showSearch by mutableStateOf(false)
     var showRoutePicker by mutableStateOf(false)
+    var showAudioTrackPicker by mutableStateOf(false)
     var activeInput by mutableStateOf<InputDialogRequest?>(null)
     var subtitlePreviewTick by mutableIntStateOf(0)
     var subtitleSnapshot by mutableStateOf<Subtitle?>(null)
+    var sleepEndAt by mutableLongStateOf(0L)
+    var sleepWarned by mutableStateOf(false)
+
+    val controller = PlaybackController()
 
     val station get() = stations.getOrNull(index)
     val route get() = station?.routes?.getOrNull(line)
+    val displayIndex get() = zapIndex ?: index
+    val displayStation get() = stations.getOrNull(displayIndex)
 
     fun edit(change: (Settings) -> Settings) {
         scope.launch { context.save(change) }
@@ -81,9 +107,19 @@ class Tv(val context: Context, private val scope: CoroutineScope) {
         bannerTick++
     }
 
+    fun showReplayHud() {
+        replayHudVisible = true
+        replayHudTick++
+    }
+
     fun openSettings(category: Int = 0) {
         settingsCategory = category
         panel = Panel.Settings
+    }
+
+    fun openChannels(focusEpg: Boolean = false) {
+        channelsInitialColumn = if (focusEpg) 2 else 1
+        panel = Panel.Channels
     }
 
     fun toggleFavorite(target: Station, s: Settings) {
@@ -94,13 +130,32 @@ class Tv(val context: Context, private val scope: CoroutineScope) {
         toast(if (existed) "已取消收藏 · ${target.name}" else "已收藏 · ${target.name}")
     }
 
-    fun select(position: Int, s: Settings, manual: Int? = null, resetFailures: Boolean = true) {
+    fun select(
+        position: Int,
+        s: Settings,
+        manual: Int? = null,
+        resetFailures: Boolean = true,
+        recordPrevious: Boolean = true,
+    ) {
         if (stations.isEmpty()) return
         val nextIndex = (position + stations.size) % stations.size
         val selected = stations[nextIndex]
+        val prevKey = station?.key
+        if (recordPrevious && prevKey != null && prevKey != selected.key) {
+            previousStationKey = prevKey
+        }
         val size = selected.routes.size
-        val nextLine = if (manual != null) (manual + size) % size
-        else selected.routes.indexOfFirst { it.host in s.hosts }.coerceAtLeast(0)
+        val nextLine = if (manual != null) {
+            (manual + size) % size
+        } else {
+            val savedUrl = s.preferredRoutes[selected.key]
+            val bySaved = if (savedUrl != null) selected.routes.indexOfFirst { it.url == savedUrl } else -1
+            if (bySaved >= 0) bySaved
+            else selected.routes.indexOfFirst { it.host in s.hosts }.coerceAtLeast(0)
+        }
+        zapIndex = null
+        catchup = null
+        replayHudVisible = false
         index = nextIndex
         line = nextLine
         if (resetFailures) autoFailCount = 0
@@ -108,22 +163,134 @@ class Tv(val context: Context, private val scope: CoroutineScope) {
         quality = ""
         playbackError = ""
         buffering = true
+        bufferingSince = System.currentTimeMillis()
         digits = ""
         showBanner()
+        if (manual != null) {
+            val chosenUrl = selected.routes.getOrNull(nextLine)?.url
+            if (!chosenUrl.isNullOrEmpty()) {
+                edit {
+                    val updated = (it.preferredRoutes + (selected.key to chosenUrl)).entries.toList().takeLast(200)
+                        .associate { e -> e.key to e.value }
+                    it.copy(last = selected.key, preferredRoutes = updated)
+                }
+                return
+            }
+        }
         if (s.last != selected.key) {
             edit { it.copy(last = selected.key) }
         }
+    }
+
+    fun switchToPrevious(s: Settings): Boolean {
+        val prevKey = previousStationKey
+        if (prevKey.isEmpty()) return false
+        val idx = stations.indexOfFirst { it.key == prevKey }
+        if (idx < 0 || idx == index) return false
+        select(idx, s)
+        return true
+    }
+
+    fun startCatchup(targetStation: Station, stationIndex: Int, programme: Programme, s: Settings): Boolean {
+        val preferredRouteIdx = if (targetStation.key == station?.key) line else 0
+        val candidateOrder = buildList {
+            if (preferredRouteIdx in targetStation.routes.indices) add(preferredRouteIdx)
+            targetStation.routes.indices.forEach { if (it != preferredRouteIdx) add(it) }
+        }
+        var chosenIdx = -1
+        var replayUrl: String? = null
+        for (rIdx in candidateOrder) {
+            val built = buildCatchupUrl(targetStation.routes[rIdx], programme.start, programme.end)
+            if (built != null) {
+                chosenIdx = rIdx
+                replayUrl = built
+                break
+            }
+        }
+        if (chosenIdx < 0 || replayUrl == null) {
+            toast("该频道暂无可用的回看线路")
+            return false
+        }
+        val prevKey = station?.key
+        if (prevKey != null && prevKey != targetStation.key) {
+            previousStationKey = prevKey
+        }
+        zapIndex = null
+        index = stationIndex
+        line = chosenIdx
+        catchup = CatchupSession(targetStation, programme, chosenIdx, replayUrl)
+        autoFailCount = 0
+        quality = ""
+        playbackError = ""
+        buffering = true
+        bufferingSince = System.currentTimeMillis()
+        attempt++
+        showReplayHud()
+        Journal.record("开始回看：${targetStation.name} · ${programme.title}")
+        toast("开始回看 · ${programme.title}")
+        if (s.last != targetStation.key) {
+            edit { it.copy(last = targetStation.key) }
+        }
+        return true
+    }
+
+    fun exitCatchup() {
+        val cur = catchup ?: return
+        catchup = null
+        replayHudVisible = false
+        autoFailCount = 0
+        playbackError = ""
+        buffering = true
+        bufferingSince = System.currentTimeMillis()
+        attempt++
+        showBanner()
+        toast("已返回直播 · ${cur.station.name}")
+    }
+
+    fun stepCatchupProgramme(delta: Int, s: Settings): Boolean {
+        val session = catchup ?: return false
+        val entries = guide[session.station.key].orEmpty()
+        val curIdx = entries.indexOf(session.programme)
+        if (curIdx < 0) return false
+        val next = entries.getOrNull(curIdx + delta) ?: return false
+        return when {
+            next.end <= now -> startCatchup(session.station, index, next, s)
+            now in next.start until next.end -> {
+                exitCatchup()
+                true
+            }
+            else -> false
+        }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        if (minutes <= 0) {
+            sleepEndAt = 0L
+            sleepWarned = false
+            toast("已关闭定时关闭")
+        } else {
+            sleepEndAt = System.currentTimeMillis() + minutes * 60_000L
+            sleepWarned = false
+            toast("已设定 ${minutes} 分钟后自动退出")
+        }
+    }
+
+    fun sleepRemainingMinutes(): Int {
+        if (sleepEndAt <= 0L) return 0
+        val left = sleepEndAt - now
+        return if (left <= 0L) 0 else ((left + 59_999L) / 60_000L).toInt()
     }
 
     fun retryPlayback() {
         autoFailCount = 0
         playbackError = ""
         buffering = true
+        bufferingSince = System.currentTimeMillis()
         attempt++
     }
 
     fun clear() {
-        edit { it.copy(hosts = emptySet()) }
+        edit { it.copy(hosts = emptySet(), preferredRoutes = emptyMap()) }
         scope.launch {
             withContext(Dispatchers.IO) {
                 for (dir in listOf("playlist", "epg")) {
@@ -133,7 +300,7 @@ class Tv(val context: Context, private val scope: CoroutineScope) {
                 }
             }
             refresh++
-            toast("已清除缓存，正在重新加载")
+            toast("已清除缓存与线路记忆，正在重新加载")
         }
     }
 }
@@ -141,6 +308,7 @@ class Tv(val context: Context, private val scope: CoroutineScope) {
 private fun List<String>.history(url: String, success: Boolean) =
     if (success) (listOf(url) + this).distinct().take(12) else this - url
 
+@UnstableApi
 @Composable
 private fun LoadCatalog(tv: Tv, s: Settings) {
     val current by rememberUpdatedState(s)
@@ -148,46 +316,65 @@ private fun LoadCatalog(tv: Tv, s: Settings) {
         tv.catalogError = ""
         if (s.playlist.isBlank()) {
             tv.stations = emptyList()
+            tv.discoveredEpgUrl = ""
             tv.loadingCatalog = false
             return@LaunchedEffect
         }
         val previousKey = tv.station?.key
         tv.loadingCatalog = true
         try {
-            val result = withContext(Dispatchers.IO) {
-                tv.context.catalog(s.playlist, s, "playlist") { playlist(it, s.simplify) }
+            val parsed = withContext(Dispatchers.IO) {
+                tv.context.catalog(s.playlist, s, "playlist") { parsePlaylist(it, s.simplify) }
             }
-            tv.stations = result
+            tv.stations = parsed.stations
+            tv.discoveredEpgUrl = parsed.epgUrl
             tv.loadingCatalog = false
-            Journal.record("直播源载入完成，共 ${result.size} 个频道")
+            val epgNote = if (parsed.epgUrl.isNotEmpty()) "（自动发现节目单）" else ""
+            Journal.record("直播源载入完成，共 ${parsed.stations.size} 个频道$epgNote")
             val targetKey = previousKey ?: current.last
-            val targetIdx = result.indexOfFirst { it.key == targetKey }.coerceAtLeast(0)
-            tv.select(targetIdx, current)
+            val targetIdx = parsed.stations.indexOfFirst { it.key == targetKey }.coerceAtLeast(0)
+            tv.select(targetIdx, current, recordPrevious = false)
             tv.edit { it.copy(sources = it.sources.history(s.playlist, true)) }
         } catch (e: IOException) {
             tv.loadingCatalog = false
             tv.stations = emptyList()
+            tv.discoveredEpgUrl = ""
             val detail = e.message?.takeIf(String::isNotBlank)?.let { "（$it）" }.orEmpty()
             tv.catalogError = "直播源加载失败$detail，请检查地址、网络代理或精简设置"
             Journal.record(tv.catalogError)
             tv.edit { it.copy(sources = it.sources.history(s.playlist, false)) }
         }
     }
-    LaunchedEffect(tv.stations, s.epg, s.ua, s.network, tv.refresh) {
+
+    val effectiveEpg = s.epg.ifBlank { tv.discoveredEpgUrl }
+    LaunchedEffect(tv.stations, effectiveEpg, s.ua, s.network, tv.refresh) {
         val list = tv.stations
         tv.guide = emptyMap()
-        if (s.epg.isBlank() || list.isEmpty()) return@LaunchedEffect
+        if (effectiveEpg.isBlank() || list.isEmpty()) {
+            tv.loadingGuide = false
+            return@LaunchedEffect
+        }
         while (isActive) {
+            tv.loadingGuide = true
             try {
-                tv.guide = withContext(Dispatchers.IO) {
-                    tv.context.catalog(s.epg, current, "epg") { guide(it, list) }
+                val loaded = withContext(Dispatchers.IO) {
+                    tv.context.catalog(effectiveEpg, current, "epg") { guide(it, list) }
                 }
-                tv.edit { it.copy(guides = it.guides.history(s.epg, true)) }
+                tv.guide = loaded
+                tv.loadingGuide = false
+                val matchedCount = loaded.values.count { it.isNotEmpty() }
+                Journal.record("节目单载入完成，匹配 $matchedCount 个频道")
+                if (current.epg.isNotBlank()) {
+                    tv.edit { it.copy(guides = it.guides.history(effectiveEpg, true)) }
+                }
             } catch (e: IOException) {
+                tv.loadingGuide = false
                 val msg = "节目单加载失败${e.message?.let { "（$it）" }.orEmpty()}"
                 Journal.record(msg)
-                tv.toast(msg)
-                tv.edit { it.copy(guides = it.guides.history(s.epg, false)) }
+                if (current.epg.isNotBlank()) {
+                    tv.toast(msg)
+                    tv.edit { it.copy(guides = it.guides.history(effectiveEpg, false)) }
+                }
                 break
             }
             delay(current.cacheHours.coerceAtLeast(1) * 3600000L)
@@ -202,8 +389,10 @@ private fun Playback(tv: Tv, s: Settings, station: Station, route: Route, pref: 
     val client = remember(s.ws, s.token, s.network.globalProxy) { SubtitleClient(s.network.transport) }
     val subtitle by client.subtitle.collectAsState()
     val currentSettings by rememberUpdatedState(s)
+    val activeCatchup = tv.catchup
     val currentTitle by rememberUpdatedState(
-        tv.guide[station.key]?.firstOrNull { tv.now in it.start until it.end }?.title.orEmpty()
+        activeCatchup?.programme?.title
+            ?: tv.guide.currentProgramme(station.key, tv.now)?.title.orEmpty()
     )
 
     SideEffect {
@@ -225,46 +414,79 @@ private fun Playback(tv: Tv, s: Settings, station: Station, route: Route, pref: 
         }
     }
 
+    // Record channel into Recent list only after user stays on it for 3 seconds
+    LaunchedEffect(station.key) {
+        delay(3000)
+        val key = station.key
+        tv.edit { cfg ->
+            if (cfg.recent.firstOrNull() == key) cfg
+            else cfg.copy(recent = (listOf(key) + cfg.recent.filterNot { it == key }).take(30))
+        }
+    }
+
     // Persistent ExoPlayer + PcmTap: switching channels or toggling translation never tears down the player.
     LiveVideo(
         route = route,
+        playbackUrl = activeCatchup?.url ?: route.url,
+        isCatchup = activeCatchup != null,
         attempt = tv.attempt,
         ua = s.ua,
         network = s.network,
         tap = tap,
         aspect = s.aspect,
-        onBuffering = { tv.buffering = it },
+        timeoutMs = s.bufferTimeoutSec.coerceIn(6, 20) * 1000L,
+        controller = tv.controller,
+        onBuffering = { isBuf ->
+            if (isBuf && !tv.buffering) tv.bufferingSince = System.currentTimeMillis()
+            tv.buffering = isBuf
+        },
         ready = { info ->
             if (tv.quality.isEmpty()) {
-                Journal.record("播放 ${station.name}（线路 ${tv.line + 1}/${station.routes.size}） $info")
+                val modeTag = if (tv.catchup != null) "回看" else "播放"
+                Journal.record("$modeTag ${station.name}（线路 ${tv.line + 1}/${station.routes.size}） $info")
             }
             tv.quality = info
             tv.playbackError = ""
             tv.autoFailCount = 0
-            if (route.host.isNotEmpty() && route.host !in currentSettings.hosts) {
-                tv.edit { it.copy(hosts = it.hosts + route.host) }
+            if (tv.catchup == null) {
+                val needHost = route.host.isNotEmpty() && route.host !in currentSettings.hosts
+                val needRoute = currentSettings.preferredRoutes[station.key] != route.url
+                if (needHost || needRoute) {
+                    tv.edit { cfg ->
+                        val nextHosts = if (needHost) cfg.hosts + route.host else cfg.hosts
+                        val nextRoutes = if (needRoute) {
+                            (cfg.preferredRoutes + (station.key to route.url)).entries.toList().takeLast(200)
+                                .associate { it.key to it.value }
+                        } else cfg.preferredRoutes
+                        cfg.copy(hosts = nextHosts, preferredRoutes = nextRoutes)
+                    }
+                }
             }
         },
         fail = { reason ->
-            Journal.record("${station.name} 线路 ${tv.line + 1} 失败：$reason")
-            if (route.host in currentSettings.hosts) {
-                tv.edit { it.copy(hosts = it.hosts - route.host) }
+            if (tv.catchup != null) {
+                Journal.record("${station.name} 回看中断：$reason")
+                tv.buffering = false
+                tv.playbackError = reason
+                return@LiveVideo
             }
+            Journal.record("${station.name} 线路 ${tv.line + 1} 失败：$reason")
             tv.autoFailCount++
-            val maxAuto = if (station.routes.size > 1) station.routes.size else 2
+            val capRoutes = minOf(station.routes.size, 8)
+            val maxAuto = if (currentSettings.autoNextRoute && station.routes.size > 1) capRoutes else 2
             if (tv.autoFailCount < maxAuto) {
-                if (station.routes.size > 1) {
+                if (currentSettings.autoNextRoute && station.routes.size > 1) {
                     val nextLine = (tv.line + 1) % station.routes.size
                     tv.toast("$reason，自动切换至线路 ${nextLine + 1}/${station.routes.size}")
-                    tv.select(tv.index, currentSettings, nextLine, resetFailures = false)
+                    tv.select(tv.index, currentSettings, nextLine, resetFailures = false, recordPrevious = false)
                 } else {
                     tv.toast("$reason，正在重试 (${tv.autoFailCount}/$maxAuto)")
                     tv.attempt++
                 }
             } else {
                 tv.buffering = false
-                tv.playbackError = if (station.routes.size > 1) {
-                    "$reason（已自动尝试全部 ${station.routes.size} 条线路）"
+                tv.playbackError = if (currentSettings.autoNextRoute && station.routes.size > 1) {
+                    "$reason（已自动尝试 $capRoutes 条线路）"
                 } else {
                     reason
                 }
@@ -313,19 +535,101 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
     val pressedKeys = remember { mutableSetOf<Int>() }
     val longHandledKeys = remember { mutableSetOf<Int>() }
     var longPressJob by remember { mutableStateOf<Job?>(null) }
+    var zapJob by remember { mutableStateOf<Job?>(null) }
     var lastBackAt by remember { mutableLongStateOf(0L) }
 
     LoadCatalog(tv, s)
     UpdatePrompt(tv, s)
 
+    // Register remote companion bridge so mobile web page can see live status & control TV
+    DisposableEffect(tv) {
+        RemoteBridge.statusProvider = {
+            val st = tv.station
+            val cfg = currentSettings
+            val prog = st?.let { tv.guide.currentProgramme(it.key, tv.now)?.title }.orEmpty()
+            val pref = st?.let { cfg.translation[it.key] }
+            RemoteStatus(
+                channelName = st?.name.orEmpty(),
+                channelGroup = st?.group.orEmpty(),
+                channelIndex = if (st != null) tv.index + 1 else 0,
+                channelTotal = tv.stations.size,
+                routeIndex = if (st != null) tv.line + 1 else 0,
+                routeTotal = st?.routes?.size ?: 0,
+                quality = tv.quality,
+                programme = tv.catchup?.programme?.title ?: prog,
+                isCatchup = tv.catchup != null,
+                isMuted = tv.controller.isMuted,
+                subtitleEnabled = pref?.enabled == true,
+                discoveredEpg = tv.discoveredEpgUrl,
+            )
+        }
+        RemoteBridge.commandHandler = { action ->
+            scope.launch(Dispatchers.Main) {
+                val cfg = currentSettings
+                when (action) {
+                    "prev" -> if (tv.stations.isNotEmpty()) tv.select(tv.index + if (cfg.reverse) 1 else -1, cfg)
+                    "next" -> if (tv.stations.isNotEmpty()) tv.select(tv.index + if (cfg.reverse) -1 else 1, cfg)
+                    "route" -> {
+                        val st = tv.station
+                        if (st != null && st.routes.size > 1) {
+                            tv.select(tv.index, cfg, (tv.line + 1) % st.routes.size)
+                        }
+                    }
+                    "subtitle" -> {
+                        val st = tv.station
+                        if (st != null) {
+                            val pref = cfg.translation[st.key] ?: Translation()
+                            if (!pref.enabled && (cfg.ws.isBlank() || cfg.token.isBlank())) {
+                                tv.toast("请先配置翻译服务地址与令牌")
+                            } else {
+                                val next = !pref.enabled
+                                tv.edit { it.copy(translation = it.translation + (st.key to pref.copy(enabled = next))) }
+                                tv.toast(if (next) "已开启实时翻译" else "已关闭实时翻译")
+                            }
+                        }
+                    }
+                    "mute" -> {
+                        val m = tv.controller.toggleMute()
+                        tv.toast(if (m) "已静音" else "已取消静音")
+                    }
+                    "live" -> tv.exitCatchup()
+                    "refresh" -> tv.retryPlayback()
+                }
+            }
+        }
+        onDispose {
+            RemoteBridge.statusProvider = null
+            RemoteBridge.commandHandler = null
+        }
+    }
+
     LaunchedEffect(visible) {
         while (visible && isActive) {
-            tv.now = System.currentTimeMillis()
+            val currentMs = System.currentTimeMillis()
+            tv.now = currentMs
+            if (tv.sleepEndAt > 0L) {
+                val left = tv.sleepEndAt - currentMs
+                if (left <= 0L) {
+                    tv.sleepEndAt = 0L
+                    tv.toast("定时关闭已到，正在退出…")
+                    delay(800)
+                    onExit()
+                } else if (left <= 60_000L && !tv.sleepWarned) {
+                    tv.sleepWarned = true
+                    tv.toast("将在 1 分钟后自动退出应用")
+                }
+            }
             delay(1000)
         }
     }
 
-    val hasModalOverlay = tv.panel != Panel.None || tv.showSearch || tv.showRoutePicker || tv.activeInput != null
+    val hasModalOverlay = tv.panel != Panel.None ||
+        tv.showSearch ||
+        tv.showRoutePicker ||
+        tv.showAudioTrackPicker ||
+        tv.activeInput != null ||
+        (tv.catchup != null && tv.replayHudVisible)
+
     val needsVideoFocus = visible && !hasModalOverlay && tv.station != null && tv.playbackError.isEmpty()
 
     LaunchedEffect(hasModalOverlay) {
@@ -350,6 +654,12 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
         tv.banner = false
     }
 
+    LaunchedEffect(tv.replayHudTick) {
+        if (!tv.replayHudVisible) return@LaunchedEffect
+        delay(7000)
+        tv.replayHudVisible = false
+    }
+
     LaunchedEffect(tv.digits) {
         if (tv.digits.isEmpty()) return@LaunchedEffect
         delay(1200)
@@ -365,10 +675,22 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
     BackHandler(enabled = true) {
         when {
             tv.activeInput != null -> tv.activeInput = null
+            tv.showAudioTrackPicker -> tv.showAudioTrackPicker = false
             tv.showRoutePicker -> tv.showRoutePicker = false
             tv.showSearch -> tv.showSearch = false
             tv.panel != Panel.None -> tv.panel = Panel.None
+            tv.replayHudVisible -> tv.replayHudVisible = false
             tv.digits.isNotEmpty() -> tv.digits = ""
+            tv.catchup != null -> {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastBackAt <= 2200L) {
+                    lastBackAt = 0L
+                    tv.exitCatchup()
+                } else {
+                    lastBackAt = now
+                    tv.toast("再按一次返回键回到直播")
+                }
+            }
             else -> {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastBackAt <= 2000L) {
@@ -381,13 +703,27 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
         }
     }
 
-    fun step(n: Int) {
+    fun stepFastZap(n: Int) {
         val cfg = currentSettings
         if (tv.stations.isEmpty()) return
-        tv.select(tv.index + if (cfg.reverse) -n else n, cfg)
+        val base = tv.zapIndex ?: tv.index
+        val delta = if (cfg.reverse) -n else n
+        val nextIdx = (base + delta + tv.stations.size) % tv.stations.size
+        tv.zapIndex = nextIdx
+        tv.showBanner()
+        zapJob?.cancel()
+        zapJob = scope.launch {
+            delay(260)
+            tv.select(nextIdx, currentSettings)
+        }
     }
 
     fun switchRoute(n: Int) {
+        if (tv.catchup != null) {
+            tv.controller.seekBy(n * 15_000L)
+            tv.showReplayHud()
+            return
+        }
         val cfg = currentSettings
         val st = tv.station ?: return
         if (st.routes.size > 1) {
@@ -427,6 +763,11 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
                             KeyEvent.KEYCODE_SETTINGS,
                             KeyEvent.KEYCODE_INFO,
                             KeyEvent.KEYCODE_GUIDE,
+                            KeyEvent.KEYCODE_SEARCH,
+                            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                            KeyEvent.KEYCODE_SPACE,
+                            KeyEvent.KEYCODE_LAST_CHANNEL,
+                            KeyEvent.KEYCODE_BOOKMARK,
                             KeyEvent.KEYCODE_DPAD_UP,
                             KeyEvent.KEYCODE_CHANNEL_UP,
                             KeyEvent.KEYCODE_DPAD_LEFT,
@@ -467,18 +808,35 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
                                     KeyEvent.KEYCODE_DPAD_CENTER,
                                     KeyEvent.KEYCODE_ENTER,
                                     KeyEvent.KEYCODE_NUMPAD_ENTER,
-                                    KeyEvent.KEYCODE_GUIDE,
-                                    -> tv.panel = Panel.Channels
+                                    -> {
+                                        if (tv.catchup != null) tv.showReplayHud()
+                                        else tv.openChannels(focusEpg = false)
+                                    }
+                                    KeyEvent.KEYCODE_GUIDE -> tv.openChannels(focusEpg = true)
                                     KeyEvent.KEYCODE_MENU,
                                     KeyEvent.KEYCODE_SETTINGS,
                                     -> tv.panel = Panel.Quick
+                                    KeyEvent.KEYCODE_SEARCH -> tv.showSearch = true
                                     KeyEvent.KEYCODE_INFO -> tv.showBanner()
+                                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+                                    KeyEvent.KEYCODE_SPACE,
+                                    -> {
+                                        val playing = tv.controller.togglePlayPause()
+                                        if (tv.catchup != null) tv.showReplayHud()
+                                        else tv.toast(if (playing) "已继续播放" else "已暂停播放")
+                                    }
+                                    KeyEvent.KEYCODE_LAST_CHANNEL -> {
+                                        if (!tv.switchToPrevious(currentSettings)) tv.toast("暂无上一个观看频道")
+                                    }
+                                    KeyEvent.KEYCODE_BOOKMARK -> {
+                                        tv.station?.let { tv.toggleFavorite(it, currentSettings) }
+                                    }
                                     KeyEvent.KEYCODE_DPAD_UP,
                                     KeyEvent.KEYCODE_CHANNEL_UP,
-                                    -> step(-1)
+                                    -> stepFastZap(-1)
                                     KeyEvent.KEYCODE_DPAD_DOWN,
                                     KeyEvent.KEYCODE_CHANNEL_DOWN,
-                                    -> step(1)
+                                    -> stepFastZap(1)
                                     KeyEvent.KEYCODE_DPAD_LEFT -> switchRoute(-1)
                                     KeyEvent.KEYCODE_DPAD_RIGHT -> switchRoute(1)
                                     in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
@@ -492,7 +850,10 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
                     .focusable()
                     .pointerInput(Unit) {
                         detectTapGestures(
-                            onTap = { tv.panel = Panel.Channels },
+                            onTap = {
+                                if (tv.catchup != null) tv.showReplayHud()
+                                else tv.openChannels(focusEpg = false)
+                            },
                             onDoubleTap = { tv.panel = Panel.Quick },
                             onLongPress = { tv.panel = Panel.Quick },
                         )
@@ -508,7 +869,7 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
                                     if (abs(dx) > abs(dy)) {
                                         switchRoute(if (dx < 0) 1 else -1)
                                     } else {
-                                        step(if (dy < 0) 1 else -1)
+                                        stepFastZap(if (dy < 0) 1 else -1)
                                     }
                                 }
                             },
@@ -551,7 +912,7 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
                             Chip("输入直播源", initial = true, selected = true) {
                                 tv.activeInput = InputDialogRequest(
                                     title = "输入直播源地址",
-                                    hint = "支持 M3U 或 TVBox 订阅链接（http:// 或 https://），GitHub 链接会自动转为 Raw 地址。",
+                                    hint = "支持 M3U 或 TVBox 订阅链接，自动识别内置节目单与回看参数。",
                                     placeholder = "https://example.com/live.m3u",
                                     initialValue = s.playlist,
                                 ) { url ->
@@ -578,18 +939,26 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
 
             if (tv.digits.isNotEmpty()) {
                 val matched = tv.digits.toIntOrNull()?.minus(1)?.let { tv.stations.getOrNull(it) }
-                Column(
+                Row(
                     Modifier
                         .align(Alignment.TopStart)
-                        .padding(28.dp)
+                        .padding(24.dp)
                         .clip(RoundedCornerShape(16.dp))
                         .background(PanelColor)
-                        .border(1.dp, Cyan.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .border(1.dp, Cyan.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Label(tv.digits, size = 36, color = Cyan, weight = FontWeight.Bold)
-                    Label(matched?.name ?: "无此频道", size = 13, color = if (matched != null) Snow else Muted)
+                    if (matched != null) Logo(matched, size = 36.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Label(tv.digits, size = 34, color = Cyan, weight = FontWeight.Bold)
+                        Label(
+                            matched?.let { "${it.name} · ${it.group}" } ?: "无此频道",
+                            size = 13,
+                            color = if (matched != null) Snow else Muted,
+                        )
+                    }
                 }
             }
 
@@ -598,6 +967,9 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
             }
             if (tv.showRoutePicker && station != null) {
                 RoutePickerDialog(tv, s, station) { tv.showRoutePicker = false }
+            }
+            if (tv.showAudioTrackPicker) {
+                AudioTrackPickerDialog(tv) { tv.showAudioTrackPicker = false }
             }
             tv.activeInput?.let { req ->
                 TextInputDialog(req) { tv.activeInput = null }

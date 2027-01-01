@@ -2,24 +2,28 @@
 <html lang="zh-CN">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>视译直播 · 电视配置</title>
+<title>视译直播 · 电视配置与遥控</title>
 <style>
-:root{color-scheme:light dark;--bg:#f1f5f9;--panel:white;--ink:#131822;--muted:#536478;--edge:#d9e3ee;--accent:#036997}
-@media(prefers-color-scheme:dark){:root{--bg:#0b0e14;--panel:#131822;--ink:#f8fafc;--muted:#a8bbcf;--edge:#2b3649;--accent:#38bdf8}}
+:root{color-scheme:light dark;--bg:#f1f5f9;--panel:white;--ink:#131822;--muted:#536478;--edge:#d9e3ee;--accent:#036997;--ok:#10b981}
+@media(prefers-color-scheme:dark){:root{--bg:#080c14;--panel:#101724;--ink:#f8fafc;--muted:#94a3b8;--edge:#243145;--accent:#38bdf8;--ok:#34d399}}
 *{box-sizing:border-box}
-body{margin:auto;padding:26px 18px 112px;max-width:680px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui}
-h1{font-size:25px;margin:0}h2{margin:0;font-size:18px}b,small{color:var(--accent)}
-section,footer{margin-top:18px;border-radius:18px;padding:20px;background:var(--panel);border:1px solid var(--edge)}
-label{display:block;font-size:14px;color:var(--muted);margin-top:14px}
-input,select,button{display:block;width:100%;margin-top:6px;font:inherit;font-size:16px;padding:11px;border:1px solid var(--edge);border-radius:10px;background:var(--bg);color:var(--ink)}
-button{cursor:pointer;color:var(--accent);font-weight:650;margin-top:16px}
+body{margin:auto;padding:24px 16px 112px;max-width:680px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui}
+h1{font-size:24px;margin:0}h2{margin:0;font-size:17px}b,small{color:var(--accent)}
+section,footer{margin-top:16px;border-radius:16px;padding:18px;background:var(--panel);border:1px solid var(--edge)}
+label{display:block;font-size:14px;color:var(--muted);margin-top:12px}
+input,select,button{display:block;width:100%;margin-top:6px;font:inherit;font-size:15px;padding:10px 12px;border:1px solid var(--edge);border-radius:10px;background:var(--bg);color:var(--ink)}
+button{cursor:pointer;color:var(--accent);font-weight:600;margin-top:12px}
 .primary{background:#38bdf8;color:#061627;border:0}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid>*{min-width:0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.grid>*{min-width:0}
+.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.grid3 button{margin-top:0;padding:10px 6px;font-size:14px}
+.now{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg);border:1px solid var(--edge);margin:10px 0 12px}
+.now strong{display:block;font-size:16px}.now span{font-size:13px;color:var(--muted)}
+.pill{font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--accent);color:var(--accent);white-space:nowrap}
 [hidden]{display:none!important}.actions button{white-space:nowrap;padding-inline:4px}button:disabled{opacity:.6}
-footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(644px,100%);padding:12px 18px;border-radius:18px 18px 0 0}
-footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywhere}output:not(:empty){padding:8px 0}
+footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(648px,100%);padding:12px 16px;border-radius:16px 16px 0 0}
+footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywhere}output:not(:empty){padding:6px 0}
 </style>
-<header><small>TV TRANSLATION</small><h1>视译直播 <b>·</b> 电视配置</h1></header>
+<header><small>TV TRANSLATION</small><h1>视译直播 <b>·</b> 电视配置与遥控</h1></header>
 <section id="pair">
 <h2>连接电视</h2>
 <label>电视上的 8 位配对码<input id="pin" inputmode="numeric" maxlength="8" autocomplete="off"></label>
@@ -27,18 +31,36 @@ footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywher
 </section>
 <form hidden>
 <section>
-<h2>网络代理</h2>
-<label>总代理（可选）<input name="globalProxy" type="url" placeholder="http://192.168.1.10:7890" autocomplete="off"></label>
-<small>支持 HTTP 和 SOCKS5。请填电视能访问的主机和端口，局域网 IP 直连。</small>
-<label>GitHub 加速前缀（可选）<input name="githubProxy" type="url" placeholder="https://proxy.example.com/" autocomplete="off"></label>
-<small>只加速 GitHub 资源。直播源可直接填 GitHub 文件页或 Raw 链接，无需手动拼接前缀。</small>
+<h2>正在播放与快捷遥控</h2>
+<div class="now">
+<div><strong id="nowTitle">未播放频道</strong><span id="nowSub">等待电视加载频道…</span></div>
+<span class="pill" id="nowBadge">--</span>
+</div>
+<div class="grid3">
+<button type="button" data-cmd="prev">上一台</button>
+<button type="button" data-cmd="next">下一台</button>
+<button type="button" data-cmd="route">切换线路</button>
+<button type="button" data-cmd="subtitle">开关字幕</button>
+<button type="button" data-cmd="mute">静音切换</button>
+<button type="button" data-cmd="refresh">刷新播放</button>
+</div>
+<button type="button" id="backLive" data-cmd="live" hidden>返回直播</button>
+<output id="ctrlOut" role="status"></output>
 </section>
 <section>
 <h2>直播与节目单</h2>
 <label>直播源<input name="playlist" type="url" placeholder="M3U 或 TVBox 地址"></label>
-<label>节目单<input name="epg" type="url" placeholder="XML 或 XML.GZ 地址"></label>
-<label>User-Agent<input name="ua" required></label>
+<label>节目单（留空自动使用 M3U 内置 x-tvg-url）<input name="epg" type="url" placeholder="XML 或 XML.GZ 地址"></label>
+<small id="autoEpgHint"></small>
+<div class="grid">
+<label>选台界面<select name="channelLayout"><option value="0">侧边三栏（推荐）</option><option value="1">底部精简横栏</option></select></label>
+<label>线路超时（秒）<input name="bufferTimeoutSec" type="number" min="6" max="20" required></label>
+</div>
+<div class="grid">
 <label>缓存小时数<input name="cacheHours" type="number" min="0" max="168" required></label>
+<label>失败自动切线路<select name="autoNextRoute"><option value="true">开启</option><option value="false">关闭</option></select></label>
+</div>
+<label>User-Agent<input name="ua" required></label>
 </section>
 <section>
 <h2>风语字幕</h2>
@@ -68,6 +90,13 @@ footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywher
 </div>
 </section>
 <section>
+<h2>网络代理</h2>
+<label>总代理（可选）<input name="globalProxy" type="url" placeholder="http://192.168.1.10:7890" autocomplete="off"></label>
+<small>支持 HTTP 和 SOCKS5。请填电视能访问的主机和端口，局域网 IP 直连。</small>
+<label>GitHub 加速前缀（可选）<input name="githubProxy" type="url" placeholder="https://proxy.example.com/" autocomplete="off"></label>
+<small>只加速 GitHub 资源。直播源可直接填 GitHub 文件页或 Raw 链接，无需手动拼接前缀。</small>
+</section>
+<section>
 <h2>安装应用</h2>
 <label>最新发行版 API（可选）<input name="releaseApi" type="url" placeholder="GitHub 或 Gitee 的 releases/latest 地址"></label>
 <label>更新专用代理前缀（可选）<input name="proxy" type="url" placeholder="HTTPS 地址，以 / 结尾"></label>
@@ -95,20 +124,42 @@ function action(out,fn){
     try{el(out).textContent=await fn()}catch(e){el(out).textContent=e.message}
   }
 }
+function renderStatus(st){
+  if(!st) return
+  el('nowTitle').textContent=st.channelName?(st.channelIndex+'. '+st.channelName+(st.isCatchup?'（回看中）':'')):'未播放频道'
+  el('nowSub').textContent=[st.channelGroup,st.programme,st.routeTotal?('线路 '+st.routeIndex+'/'+st.routeTotal):'',st.quality].filter(Boolean).join(' · ')||'等待加载…'
+  el('nowBadge').textContent=st.subtitleEnabled?'字幕开':(st.isMuted?'已静音':'直播')
+  el('backLive').hidden=!st.isCatchup
+  el('autoEpgHint').textContent=st.discoveredEpg?('当前已自动发现内置节目单：'+st.discoveredEpg):''
+}
+async function refreshStatus(){
+  try{renderStatus(JSON.parse(await api('status')))}catch(_){}
+}
 form.elements.background.oninput=()=>{el('bgVal').textContent=form.elements.background.value}
 el('connect').onclick=action('error',async()=>{
   const settings=JSON.parse(await api('settings'))
   el('logs').textContent=settings.logs.join('\n')
   form.elements.target.replaceChildren(...Object.entries(settings.targets).map(([value,label])=>new Option(label,value)))
-  for(const field of form.elements) if(field.name in settings) field.value=settings[field.name]
+  for(const field of form.elements) if(field.name in settings) field.value=String(settings[field.name])
   el('bgVal').textContent=form.elements.background.value
+  renderStatus(settings.status)
   rememberService(settings.ws,settings.hasToken)
   el('pair').hidden=true
   form.hidden=false
   return ''
 })
+document.querySelectorAll('[data-cmd]').forEach(btn=>{
+  btn.onclick=async()=>{
+    el('ctrlOut').textContent='发送中…'
+    try{
+      el('ctrlOut').textContent=await api('control',JSON.stringify({action:btn.dataset.cmd}))
+      setTimeout(refreshStatus,500)
+    }catch(e){el('ctrlOut').textContent=e.message}
+  }
+})
 form.onsubmit=action('message',async()=>{
   const data=Object.fromEntries(new FormData(form))
+  data.autoNextRoute=data.autoNextRoute==='true'
   const result=await api('settings',JSON.stringify(data))
   const address=data.ws.trim()
   const retained=data.token.trim()!=='' || (address===savedAddress && hasToken)

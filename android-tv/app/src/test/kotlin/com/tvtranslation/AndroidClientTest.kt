@@ -2,8 +2,15 @@ package com.tvtranslation
 
 import androidx.media3.common.C
 import com.tvtranslation.data.NetworkSettings
+import com.tvtranslation.data.Programme
 import com.tvtranslation.data.Settings
+import com.tvtranslation.data.buildCatchupUrl
+import com.tvtranslation.data.currentIndexAt
+import com.tvtranslation.data.normalizeChannelName
+import com.tvtranslation.data.parsePlaylist
 import com.tvtranslation.data.playlist
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import com.tvtranslation.player.PcmResampler
 import com.tvtranslation.translation.SubtitleCue
 import com.tvtranslation.ui.latestTranslation
@@ -176,12 +183,85 @@ class AndroidClientTest {
         // Cue 1 updated at 3500 (age 5100 > 5000) expires; Cue 2 updated at 3000 (age 5600 > 5500 draft TTL) also expires
         assertEquals(0, afterOlderExpires.size)
 
-        // Verify alignment settings round-trip cleanly with defaults
+        // Verify alignment and new settings round-trip cleanly with defaults
         val codec = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-        val saved = Settings(captionAlign = 1, captionTop = 10, captionBottom = 30)
+        val saved = Settings(
+            captionAlign = 1,
+            captionTop = 10,
+            captionBottom = 30,
+            channelLayout = 0,
+            bufferTimeoutSec = 12,
+            autoNextRoute = false,
+            recent = listOf("央视/CCTV1综合"),
+            preferredRoutes = mapOf("央视/CCTV1综合" to "http://192.168.2.222:1905/proxy/608807420.m3u8"),
+        )
         val decoded = codec.decodeFromString<Settings>(codec.encodeToString(saved))
         assertEquals(1, decoded.captionAlign)
         assertEquals(10, decoded.captionTop)
         assertEquals(30, decoded.captionBottom)
+        assertEquals(0, decoded.channelLayout)
+        assertEquals(12, decoded.bufferTimeoutSec)
+        assertEquals(false, decoded.autoNextRoute)
+        assertEquals(listOf("央视/CCTV1综合"), decoded.recent)
+        assertEquals("http://192.168.2.222:1905/proxy/608807420.m3u8", decoded.preferredRoutes["央视/CCTV1综合"])
+    }
+
+    @Test
+    fun parseM3uHeaderEpgCatchupRadioAndBuildReplayUrls() {
+        val m3u = """
+            #EXTM3U x-tvg-url="http://192.168.2.222:1905/playback.xml" catchup="append" catchup-source="?playbackbegin=${'$'}{(b)yyyyMMddHHmmss}&playbackend=${'$'}{(e)yyyyMMddHHmmss}"
+            #EXTINF:-1 tvg-id="CCTV1综合" group-title="央视",CCTV1综合
+            http://192.168.2.222:1905/proxy/608807420.m3u8
+            #EXTINF:-1 tvg-id="CCTV1综合" catchup="none" group-title="央视",CCTV1综合
+            http://192.168.2.222:1905/relay/ysp-cctv1.m3u8
+            #EXTINF:-1 tvg-id="凤凰资讯" catchup="default" catchup-source="http://192.168.2.222:1905/proxy/fengshows-replay.m3u8?playseek=${'$'}{(b)yyyyMMddHHmmss}-${'$'}{(e)yyyyMMddHHmmss}" group-title="港澳",凤凰资讯
+            http://192.168.2.222:1905/fengshows-info.flv?live=1
+            #EXTINF:-1 radio="true" catchup="none" group-title="全国广播",CGTN Radio
+            http://192.168.2.222:1905/proxy/radio-01.m3u8
+        """.trimIndent()
+
+        val parsed = parsePlaylist(m3u.byteInputStream(), simplify = false)
+        assertEquals("http://192.168.2.222:1905/playback.xml", parsed.epgUrl)
+        assertEquals(3, parsed.stations.size)
+
+        val cctv1 = parsed.stations[0]
+        assertTrue(cctv1.hasCatchup)
+        assertTrue(cctv1.routes[0].supportsCatchup)
+        assertTrue(!cctv1.routes[1].supportsCatchup)
+        assertEquals("HLS", cctv1.routes[0].protocolTag)
+        assertTrue(cctv1.routes[0].displayLabel.contains("proxy/608807420"))
+
+        val zone = ZoneOffset.ofHours(8)
+        val startMs = ZonedDateTime.of(2027, 1, 1, 19, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val endMs = ZonedDateTime.of(2027, 1, 1, 19, 30, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals(
+            "http://192.168.2.222:1905/proxy/608807420.m3u8?playbackbegin=20270101190000&playbackend=20270101193000",
+            buildCatchupUrl(cctv1.routes[0], startMs, endMs, zone),
+        )
+        assertNull(buildCatchupUrl(cctv1.routes[1], startMs, endMs, zone))
+
+        val phoenix = parsed.stations[1]
+        assertEquals("FLV", phoenix.routes[0].protocolTag)
+        assertEquals(
+            "http://192.168.2.222:1905/proxy/fengshows-replay.m3u8?playseek=20270101190000-20270101193000",
+            buildCatchupUrl(phoenix.routes[0], startMs, endMs, zone),
+        )
+
+        val radio = parsed.stations[2]
+        assertTrue(radio.isRadio)
+        assertTrue(!radio.hasCatchup)
+
+        // Binary search on sorted EPG programmes and channel name normalization
+        val progs = listOf(
+            Programme(1000L, 2000L, "A"),
+            Programme(2000L, 3000L, "B"),
+            Programme(3000L, 4000L, "C"),
+        )
+        assertEquals(-1, progs.currentIndexAt(500L))
+        assertEquals(0, progs.currentIndexAt(1000L))
+        assertEquals(1, progs.currentIndexAt(2500L))
+        assertEquals(2, progs.currentIndexAt(3999L))
+        assertEquals(-1, progs.currentIndexAt(4000L))
+        assertEquals("cctv1综合", normalizeChannelName("CCTV-1 综合 HD"))
     }
 }

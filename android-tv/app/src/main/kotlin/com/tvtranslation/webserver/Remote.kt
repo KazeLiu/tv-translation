@@ -5,13 +5,12 @@ import android.content.ActivityNotFoundException
 import android.net.ConnectivityManager
 import android.os.Build
 import android.widget.Toast
+import com.tvtranslation.data.*
 import com.tvtranslation.system.Journal
 import com.tvtranslation.system.install
-import org.json.JSONArray
-import com.tvtranslation.data.*
 import com.tvtranslation.translation.backendUrl
-import com.tvtranslation.translation.probeTranslationBackend
 import com.tvtranslation.translation.previewTranslation
+import com.tvtranslation.translation.probeTranslationBackend
 import com.tvtranslation.translation.targetLanguages
 import io.ktor.http.*
 import io.ktor.server.application.*
@@ -23,10 +22,11 @@ import io.ktor.server.routing.*
 import io.ktor.utils.io.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -34,6 +34,26 @@ import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.security.SecureRandom
+
+data class RemoteStatus(
+    val channelName: String = "",
+    val channelGroup: String = "",
+    val channelIndex: Int = 0,
+    val channelTotal: Int = 0,
+    val routeIndex: Int = 0,
+    val routeTotal: Int = 0,
+    val quality: String = "",
+    val programme: String = "",
+    val isCatchup: Boolean = false,
+    val isMuted: Boolean = false,
+    val subtitleEnabled: Boolean = false,
+    val discoveredEpg: String = "",
+)
+
+object RemoteBridge {
+    @Volatile var statusProvider: (() -> RemoteStatus)? = null
+    @Volatile var commandHandler: ((String) -> Unit)? = null
+}
 
 class Remote(private val activity: Activity) {
     val pin = (10000000 + SecureRandom().nextInt(90000000)).toString()
@@ -84,8 +104,15 @@ class Remote(private val activity: Activity) {
         require(ua.isNotEmpty() && ua.all { it.code in 32..126 })
         require(ws.isEmpty() || backendUrl(ws) != null)
         require(target in targetLanguages)
-        return old.copy(playlist = playlist, epg = epg, ua = ua, ws = ws, target = target,
-            releaseApi = api, proxy = proxy, network = network,
+        return old.copy(
+            playlist = playlist,
+            epg = epg,
+            ua = ua,
+            ws = ws,
+            target = target,
+            releaseApi = api,
+            proxy = proxy,
+            network = network,
             token = token,
             mode = optInt("mode", old.mode).coerceIn(0, 3),
             size = optInt("size", old.size).coerceIn(14, 44),
@@ -94,7 +121,11 @@ class Remote(private val activity: Activity) {
             captionTop = optInt("captionTop", old.captionTop).coerceIn(5, 45),
             background = optInt("background", old.background).coerceIn(0, 100),
             outline = optInt("outline", old.outline).coerceIn(0, 5),
-            cacheHours = optInt("cacheHours", old.cacheHours).coerceIn(0, 168))
+            cacheHours = optInt("cacheHours", old.cacheHours).coerceIn(0, 168),
+            channelLayout = optInt("channelLayout", old.channelLayout).coerceIn(0, 1),
+            bufferTimeoutSec = optInt("bufferTimeoutSec", old.bufferTimeoutSec).coerceIn(6, 20),
+            autoNextRoute = optBoolean("autoNextRoute", old.autoNextRoute),
+        )
     }
 
     private suspend fun testTranslation(call: ApplicationCall, preview: Boolean) {
@@ -107,7 +138,6 @@ class Remote(private val activity: Activity) {
             val saved = activity.settings.first()
             val draft = JSONObject(call.receiveText())
             val ws = draft.optString("ws", saved.ws).trim()
-            // Only reuse the TV credential with the saved endpoint and its saved transport.
             val token = draft.optString("token").trim().ifEmpty { if (ws == saved.ws) saved.token else "" }
             val target = draft.optString("target", saved.target)
             require(target in targetLanguages)
@@ -169,6 +199,23 @@ class Remote(private val activity: Activity) {
         }
     }
 
+    private fun statusJson(): JSONObject {
+        val st = RemoteBridge.statusProvider?.invoke() ?: RemoteStatus()
+        return JSONObject()
+            .put("channelName", st.channelName)
+            .put("channelGroup", st.channelGroup)
+            .put("channelIndex", st.channelIndex)
+            .put("channelTotal", st.channelTotal)
+            .put("routeIndex", st.routeIndex)
+            .put("routeTotal", st.routeTotal)
+            .put("quality", st.quality)
+            .put("programme", st.programme)
+            .put("isCatchup", st.isCatchup)
+            .put("isMuted", st.isMuted)
+            .put("subtitleEnabled", st.subtitleEnabled)
+            .put("discoveredEpg", st.discoveredEpg)
+    }
+
     val server = embeddedServer(CIO, port = 10481) {
         routing {
             get("/") {
@@ -193,7 +240,28 @@ class Remote(private val activity: Activity) {
                         .put("captionAlign", s.captionAlign)
                         .put("captionBottom", s.captionBottom).put("captionTop", s.captionTop)
                         .put("background", s.background).put("outline", s.outline).put("cacheHours", s.cacheHours)
+                        .put("channelLayout", s.channelLayout)
+                        .put("bufferTimeoutSec", s.bufferTimeoutSec)
+                        .put("autoNextRoute", s.autoNextRoute)
+                        .put("status", statusJson())
                     call.respondText(body.toString(), ContentType.Application.Json)
+                }
+                get("/status") {
+                    call.respondText(statusJson().toString(), ContentType.Application.Json)
+                }
+                post("/control") {
+                    val length = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+                    if (length == null || length !in 1L..256L) {
+                        call.respondText("无效指令", status = HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    val action = runCatching { JSONObject(call.receiveText()).optString("action") }.getOrDefault("")
+                    if (action !in setOf("prev", "next", "route", "subtitle", "mute", "live", "refresh")) {
+                        call.respondText("不支持的遥控指令", status = HttpStatusCode.BadRequest)
+                        return@post
+                    }
+                    RemoteBridge.commandHandler?.invoke(action)
+                    call.respondText("已发送指令")
                 }
                 post("/settings") {
                     val length = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()

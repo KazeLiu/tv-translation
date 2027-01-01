@@ -2,11 +2,13 @@ package com.tvtranslation.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.view.SurfaceView
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.*
@@ -26,9 +28,109 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.tvtranslation.data.NetworkSettings
 import com.tvtranslation.data.Route
 import com.tvtranslation.data.http
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+
+data class AudioTrackOption(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val selected: Boolean,
+)
+
+@UnstableApi
+class PlaybackController {
+    internal var player: ExoPlayer? = null
+    internal var currentTrackGroups: List<Tracks.Group> = emptyList()
+
+    var isPlaying by mutableStateOf(true)
+    var isMuted by mutableStateOf(false)
+    var playbackSpeed by mutableFloatStateOf(1f)
+    var positionMs by mutableLongStateOf(0L)
+    var durationMs by mutableLongStateOf(0L)
+    var bufferedPositionMs by mutableLongStateOf(0L)
+    var isSeekable by mutableStateOf(false)
+    var isAudioOnly by mutableStateOf(false)
+    var audioTracks by mutableStateOf<List<AudioTrackOption>>(emptyList())
+    var videoBitrateKbps by mutableIntStateOf(0)
+
+    fun togglePlayPause(): Boolean {
+        val p = player ?: return isPlaying
+        val next = !p.playWhenReady
+        p.playWhenReady = next
+        isPlaying = next
+        return next
+    }
+
+    fun applyPlaying(play: Boolean) {
+        val p = player ?: return
+        p.playWhenReady = play
+        isPlaying = play
+    }
+
+    fun toggleMute(): Boolean {
+        val p = player ?: return isMuted
+        val next = !isMuted
+        isMuted = next
+        p.volume = if (next) 0f else 1f
+        return next
+    }
+
+    fun seekBy(deltaMs: Long): Long {
+        val p = player ?: return positionMs
+        val dur = p.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+        val raw = p.currentPosition + deltaMs
+        val target = if (dur != null) raw.coerceIn(0L, (dur - 1500L).coerceAtLeast(0L)) else raw.coerceAtLeast(0L)
+        p.seekTo(target)
+        positionMs = target
+        return target
+    }
+
+    fun seekTo(targetMs: Long) {
+        val p = player ?: return
+        val dur = p.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+        val target = if (dur != null) targetMs.coerceIn(0L, dur) else targetMs.coerceAtLeast(0L)
+        p.seekTo(target)
+        positionMs = target
+    }
+
+    fun setSpeed(speed: Float) {
+        val p = player ?: return
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        playbackSpeed = clamped
+        p.setPlaybackParameters(PlaybackParameters(clamped))
+    }
+
+    fun selectAudioTrack(option: AudioTrackOption) {
+        val p = player ?: return
+        val group = currentTrackGroups.getOrNull(option.groupIndex) ?: return
+        val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex))
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .addOverride(override)
+            .build()
+    }
+
+    internal fun resetForNewMedia(isCatchup: Boolean) {
+        positionMs = 0L
+        durationMs = 0L
+        bufferedPositionMs = 0L
+        isSeekable = isCatchup
+        isAudioOnly = false
+        audioTracks = emptyList()
+        videoBitrateKbps = 0
+        if (!isCatchup && playbackSpeed != 1f) {
+            playbackSpeed = 1f
+            player?.setPlaybackParameters(PlaybackParameters.DEFAULT)
+        }
+    }
+}
 
 @UnstableApi
 private class Renderers(context: Context, val tap: PcmTap) : DefaultRenderersFactory(context) {
@@ -78,12 +180,28 @@ private fun describePlaybackError(ex: PlaybackException): String {
 }
 
 @UnstableApi
+private fun shortAudioCodec(mime: String?): String = when (val m = mime?.substringAfter('/')?.lowercase()) {
+    "mp4a-latm" -> "AAC"
+    "ac3" -> "AC3"
+    "eac3" -> "E-AC3"
+    "mpeg", "mpeg-l2" -> "MP2"
+    "opus" -> "OPUS"
+    "flac" -> "FLAC"
+    null, "" -> ""
+    else -> m.uppercase()
+}
+
+@UnstableApi
 private fun formatMediaInfo(player: ExoPlayer): String {
     val video = player.videoFormat
     val audio = player.audioFormat
     val parts = buildList {
         if (video != null && video.height > 0) {
-            val res = if (video.height >= 2100) "4K" else "${video.height}P"
+            val res = when {
+                video.height >= 2100 -> "4K"
+                video.height >= 1400 -> "2K"
+                else -> "${video.height}P"
+            }
             val codec = when (val mime = video.sampleMimeType?.substringAfter('/')?.lowercase()) {
                 "hevc" -> "HEVC"
                 "avc" -> "AVC"
@@ -95,29 +213,95 @@ private fun formatMediaInfo(player: ExoPlayer): String {
             add(if (codec.isNotEmpty()) "$res · $codec" else res)
             if (video.frameRate > 0f) add("${video.frameRate.roundToInt()}fps")
         }
-        val audioCodec = when (val mime = audio?.sampleMimeType?.substringAfter('/')?.lowercase()) {
-            "mp4a-latm" -> "AAC"
-            "ac3" -> "AC3"
-            "eac3" -> "E-AC3"
-            "mpeg", "mpeg-l2" -> "MP2"
-            "opus" -> "OPUS"
-            null, "" -> ""
-            else -> mime.uppercase()
+        val audioCodec = shortAudioCodec(audio?.sampleMimeType)
+        if (audioCodec.isNotEmpty()) {
+            val ch = audio?.channelCount ?: 0
+            add(if (ch >= 6) "$audioCodec 5.1" else audioCodec)
         }
-        if (audioCodec.isNotEmpty()) add(audioCodec)
     }
     return parts.joinToString(" · ")
 }
 
 @UnstableApi
+private fun extractAudioTracks(tracks: Tracks): List<AudioTrackOption> {
+    val result = mutableListOf<AudioTrackOption>()
+    var counter = 0
+    tracks.groups.forEachIndexed { groupIdx, group ->
+        if (group.type != C.TRACK_TYPE_AUDIO) return@forEachIndexed
+        for (trackIdx in 0 until group.length) {
+            if (!group.isTrackSupported(trackIdx)) continue
+            counter++
+            val fmt = group.getTrackFormat(trackIdx)
+            val langName = fmt.language?.takeIf { it.isNotBlank() && it != "und" }?.let { code ->
+                when (code.lowercase()) {
+                    "zh", "zho", "chi", "cmn" -> "国语"
+                    "yue", "zh-hk" -> "粤语"
+                    "en", "eng" -> "英语"
+                    "ja", "jpn" -> "日语"
+                    "ko", "kor" -> "韩语"
+                    else -> Locale.forLanguageTag(code).getDisplayLanguage(Locale.SIMPLIFIED_CHINESE)
+                        .ifBlank { code.uppercase() }
+                }
+            }
+            val titlePart = fmt.label?.takeIf { it.isNotBlank() } ?: langName ?: "音轨 $counter"
+            val codec = shortAudioCodec(fmt.sampleMimeType)
+            val ch = if (fmt.channelCount > 0) "${fmt.channelCount}ch" else ""
+            val meta = listOf(codec, ch).filter(String::isNotEmpty).joinToString(" ")
+            val label = if (meta.isNotEmpty()) "$titlePart · $meta" else titlePart
+            result.add(
+                AudioTrackOption(
+                    groupIndex = groupIdx,
+                    trackIndex = trackIdx,
+                    label = label,
+                    selected = group.isTrackSelected(trackIdx),
+                )
+            )
+        }
+    }
+    return result
+}
+
+suspend fun probeRouteLatency(route: Route, ua: String, network: NetworkSettings): Long? =
+    withContext(Dispatchers.IO) {
+        if (route.url.startsWith("rtsp://", true)) return@withContext null
+        val client = network.content.newBuilder()
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(5, TimeUnit.SECONDS)
+            .build()
+        val agent = route.headers["User-Agent"] ?: ua
+        val reqBuilder = Request.Builder()
+            .url(route.url)
+            .header("User-Agent", agent)
+            .header("Range", "bytes=0-1023")
+        route.headers.forEach { (k, v) ->
+            if (!k.equals("User-Agent", ignoreCase = true)) reqBuilder.header(k, v)
+        }
+        val start = SystemClock.elapsedRealtime()
+        runCatching {
+            client.newCall(reqBuilder.build()).execute().use { resp ->
+                if (resp.isSuccessful || resp.code == 206) {
+                    (SystemClock.elapsedRealtime() - start).coerceAtLeast(1L)
+                } else {
+                    null
+                }
+            }
+        }.getOrNull()
+    }
+
+@UnstableApi
 @Composable
 fun LiveVideo(
     route: Route,
+    playbackUrl: String = route.url,
+    isCatchup: Boolean = false,
     attempt: Int,
     ua: String,
     network: NetworkSettings,
     tap: PcmTap,
     aspect: Int,
+    timeoutMs: Long = 10000L,
+    controller: PlaybackController = remember { PlaybackController() },
     onBuffering: (Boolean) -> Unit,
     ready: (String) -> Unit,
     fail: (String) -> Unit,
@@ -129,6 +313,7 @@ fun LiveVideo(
     val onBufferingUpdated by rememberUpdatedState(onBuffering)
     val onReady by rememberUpdatedState(ready)
     val onFailure by rememberUpdatedState(fail)
+    val catchupNow by rememberUpdatedState(isCatchup)
 
     val surface = remember {
         SurfaceView(context).apply {
@@ -157,21 +342,34 @@ fun LiveVideo(
 
     var retryWithAlternateContainer by remember { mutableStateOf<(() -> Boolean)?>(null) }
 
-    DisposableEffect(player) {
+    DisposableEffect(player, controller) {
+        controller.player = player
+        player.volume = if (controller.isMuted) 0f else 1f
         val listener = object : Player.Listener {
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (videoSize.width > 0 && videoSize.height > 0) {
                     ratio = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+                    controller.isAudioOnly = false
                     val info = formatMediaInfo(player)
                     if (info.isNotEmpty()) onReady(info)
                 }
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                controller.currentTrackGroups = tracks.groups
+                controller.audioTracks = extractAudioTracks(tracks)
+                val hasVideo = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+                val hasAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
                 if (player.playbackState == Player.STATE_READY) {
+                    controller.isAudioOnly = !hasVideo && hasAudio
+                    controller.videoBitrateKbps = (player.videoFormat?.bitrate ?: 0).coerceAtLeast(0) / 1000
                     val info = formatMediaInfo(player)
                     if (info.isNotEmpty()) onReady(info)
                 }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                controller.isPlaying = player.playWhenReady
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -179,6 +377,14 @@ fun LiveVideo(
                     Player.STATE_READY -> {
                         buffering = false
                         failedReason = null
+                        controller.isPlaying = player.playWhenReady
+                        controller.isSeekable = catchupNow || player.isCurrentMediaItemSeekable
+                        val dur = player.duration
+                        if (dur != C.TIME_UNSET && dur > 0L) controller.durationMs = dur
+                        val hasVideo = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+                        val hasAudio = player.currentTracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+                        controller.isAudioOnly = !hasVideo && hasAudio
+                        controller.videoBitrateKbps = (player.videoFormat?.bitrate ?: 0).coerceAtLeast(0) / 1000
                         onBufferingUpdated(false)
                         onReady(formatMediaInfo(player))
                     }
@@ -189,7 +395,7 @@ fun LiveVideo(
                     Player.STATE_ENDED -> {
                         buffering = false
                         onBufferingUpdated(false)
-                        failedReason = "直播流已中断"
+                        failedReason = if (catchupNow) "当前回看节目已播放结束" else "直播流已中断"
                     }
                 }
             }
@@ -212,51 +418,71 @@ fun LiveVideo(
         player.addListener(listener)
         onDispose {
             player.removeListener(listener)
+            if (controller.player === player) controller.player = null
             player.release()
         }
     }
 
-    LaunchedEffect(player, route, attempt, ua, network) {
+    // Track position/duration smoothly for catchup replay and seekable streams
+    LaunchedEffect(player, isCatchup) {
+        while (isActive) {
+            if (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING) {
+                controller.positionMs = player.currentPosition.coerceAtLeast(0L)
+                controller.bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L)
+                val dur = player.duration
+                if (dur != C.TIME_UNSET && dur > 0L) {
+                    controller.durationMs = dur
+                }
+                controller.isSeekable = isCatchup || player.isCurrentMediaItemSeekable
+            }
+            delay(if (isCatchup) 400L else 1000L)
+        }
+    }
+
+    LaunchedEffect(player, route, playbackUrl, isCatchup, attempt, ua, network) {
         buffering = true
         failedReason = null
+        controller.resetForNewMedia(isCatchup)
         onBufferingUpdated(true)
 
+        val connectMs = timeoutMs.coerceIn(6000L, 25000L).toInt()
         val agent = route.headers["User-Agent"] ?: ua
         val extraHeaders = route.headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
         val factory = if (network.content === http) {
             DefaultHttpDataSource.Factory()
-                .setConnectTimeoutMs(15000)
-                .setReadTimeoutMs(15000)
+                .setConnectTimeoutMs(connectMs)
+                .setReadTimeoutMs(connectMs)
                 .setAllowCrossProtocolRedirects(true)
                 .setUserAgent(agent)
                 .setDefaultRequestProperties(extraHeaders)
         } else {
             val client = network.content.newBuilder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
+                .connectTimeout(connectMs.toLong(), TimeUnit.MILLISECONDS)
+                .readTimeout(connectMs.toLong(), TimeUnit.MILLISECONDS)
                 .build()
             OkHttpDataSource.Factory(client)
                 .setUserAgent(agent)
                 .setDefaultRequestProperties(extraHeaders)
         }
 
-        val uri = Uri.parse(route.url)
+        val uri = Uri.parse(playbackUrl)
         val item = MediaItem.fromUri(uri)
         val rtsp = uri.scheme.equals("rtsp", true)
         var hls = Util.inferContentType(uri) == C.CONTENT_TYPE_HLS ||
-            route.url.contains(".m3u8", true) ||
+            playbackUrl.contains(".m3u8", true) ||
             uri.path?.contains(".m3u", true) == true
         var triedOther = false
 
         fun prepareSource() {
             val source = when {
-                rtsp -> RtspMediaSource.Factory().setUserAgent(agent).setTimeoutMs(15000).createMediaSource(item)
-                hls -> HlsMediaSource.Factory(factory).createMediaSource(item)
+                rtsp -> RtspMediaSource.Factory().setUserAgent(agent).setTimeoutMs(connectMs.toLong()).createMediaSource(item)
+                hls -> HlsMediaSource.Factory(factory).setAllowChunklessPreparation(true).createMediaSource(item)
                 else -> ProgressiveMediaSource.Factory(factory).createMediaSource(item)
             }
             player.setMediaSource(source)
             player.prepare()
             player.playWhenReady = true
+            controller.isPlaying = true
         }
 
         retryWithAlternateContainer = {
@@ -275,13 +501,13 @@ fun LiveVideo(
         prepareSource()
     }
 
-    LaunchedEffect(route, attempt, buffering, failedReason) {
+    LaunchedEffect(route, playbackUrl, attempt, buffering, failedReason, timeoutMs) {
         val reason = failedReason
         if (reason != null) {
-            delay(600)
+            delay(500)
             onFailure(reason)
         } else if (buffering) {
-            delay(15000)
+            delay(timeoutMs.coerceIn(6000L, 25000L))
             player.stop()
             buffering = false
             onBufferingUpdated(false)
@@ -289,7 +515,12 @@ fun LiveVideo(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
         val targetRatio = when (aspect) {
             1 -> 16f / 9f
             2 -> 4f / 3f
@@ -300,10 +531,19 @@ fun LiveVideo(
             Modifier.fillMaxSize()
         } else {
             val containerRatio = maxWidth.value / maxHeight.value
-            if (containerRatio > targetRatio) {
-                Modifier.height(maxHeight).width(maxHeight * targetRatio)
+            if (aspect == 4) {
+                // Crop-fill zoom preserving video aspect ratio
+                if (containerRatio > targetRatio) {
+                    Modifier.requiredWidth(maxWidth).requiredHeight(maxWidth / targetRatio)
+                } else {
+                    Modifier.requiredHeight(maxHeight).requiredWidth(maxHeight * targetRatio)
+                }
             } else {
-                Modifier.width(maxWidth).height(maxWidth / targetRatio)
+                if (containerRatio > targetRatio) {
+                    Modifier.height(maxHeight).width(maxHeight * targetRatio)
+                } else {
+                    Modifier.width(maxWidth).height(maxWidth / targetRatio)
+                }
             }
         }
         AndroidView(factory = { surface }, modifier = sizeModifier)

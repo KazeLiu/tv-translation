@@ -2,6 +2,7 @@ package com.tvtranslation.ui
 
 import android.graphics.Bitmap
 import android.os.SystemClock
+import android.view.KeyEvent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.*
@@ -12,6 +13,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,12 +24,15 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
+import androidx.media3.common.util.UnstableApi
 import androidx.tv.material3.Text
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -45,26 +50,37 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-val Night = Color(0xff0b0e14)
-val PanelColor = Color(0xf2131822)
-val CardIdle = Color(0xd9171e2d)
-val CardSelected = Color(0xf01a3550)
-val CardFocused = Color(0xff144b73)
+val Night = Color(0xff080c14)
+val PanelColor = Color(0xf0101724)
+val SurfaceElevated = Color(0xf5172133)
+val CardIdle = Color(0xd6161f30)
+val CardSelected = Color(0xee16344d)
+val CardFocused = Color(0xff14507a)
 val Cyan = Color(0xff38bdf8)
 val CyanSoft = Color(0x2e38bdf8)
-val Gold = Color(0xfff59e0b)
+val Gold = Color(0xfffbbf24)
 val Emerald = Color(0xff34d399)
 val Coral = Color(0xfff87171)
+val Violet = Color(0xffa78bfa)
 val Snow = Color(0xfff8fafc)
 val Muted = Color(0xff94a3b8)
 val Subtle = Color(0xffcbd5e1)
-val CardShape = RoundedCornerShape(14.dp)
+val Hairline = Color.White.copy(alpha = 0.11f)
+val CardShape = RoundedCornerShape(12.dp)
 val PillShape = RoundedCornerShape(999.dp)
-val Shade = Brush.verticalGradient(listOf(Color.Transparent, Color(0xd4080b10), Color(0xf2080b10)))
-val TopShade = Brush.verticalGradient(listOf(Color(0xc8080b10), Color.Transparent))
+val Shade = Brush.verticalGradient(listOf(Color.Transparent, Color(0xcc060a11), Color(0xf5060a11)))
+val TopShade = Brush.verticalGradient(listOf(Color(0xc8060a11), Color.Transparent))
 
 private val clockFormat = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
 fun time(ms: Long): String = clockFormat.format(Instant.ofEpochMilli(ms))
+
+fun formatDuration(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
 
 @Composable
 fun Label(
@@ -100,11 +116,38 @@ fun Badge(
         modifier
             .clip(PillShape)
             .background(background)
-            .border(1.dp, color.copy(alpha = 0.32f), PillShape)
+            .border(1.dp, color.copy(alpha = 0.34f), PillShape)
             .padding(horizontal = 8.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
         Label(text, size = 11, color = color, weight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun KeyHintBar(hints: List<Pair<String, String>>, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        hints.forEach { (key, desc) ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                ) {
+                    Label(key, size = 10, color = Subtle, weight = FontWeight.SemiBold)
+                }
+                Label(desc, size = 11, color = Muted)
+            }
+        }
     }
 }
 
@@ -160,19 +203,24 @@ fun Tile(
     selected: Boolean = false,
     initial: Boolean = false,
     accentColor: Color = Cyan,
+    showSelectedBar: Boolean = false,
+    horizontalPadding: Dp = 12.dp,
+    verticalPadding: Dp = 9.dp,
     focusRequester: FocusRequester? = null,
     onFocus: (() -> Unit)? = null,
+    onLeft: (() -> Unit)? = null,
+    onRight: (() -> Unit)? = null,
     onLong: (() -> Unit)? = null,
     click: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val requester = focusRequester ?: remember { FocusRequester() }
-    val scale by animateFloatAsState(if (focused) 1.03f else 1f, spring(stiffness = 650f), label = "focus")
+    val scale by animateFloatAsState(if (focused) 1.022f else 1f, spring(stiffness = 700f), label = "focus")
     val borderColor = when {
         focused -> accentColor
-        selected -> accentColor.copy(alpha = 0.45f)
-        else -> Color.White.copy(alpha = 0.10f)
+        selected -> accentColor.copy(alpha = 0.48f)
+        else -> Color.White.copy(alpha = 0.09f)
     }
     val fillColor = when {
         focused -> CardFocused
@@ -192,11 +240,47 @@ fun Tile(
                 focused = nowFocused
                 if (nowFocused) onFocus?.invoke()
             }
-            .combinedClickable(onLongClick = onLong, onClick = click)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .onPreviewKeyEvent { keyEvent ->
+                val native = keyEvent.nativeKeyEvent
+                if (native.action == KeyEvent.ACTION_DOWN) {
+                    when (native.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> if (onLeft != null) {
+                            onLeft()
+                            return@onPreviewKeyEvent true
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> if (onRight != null) {
+                            onRight()
+                            return@onPreviewKeyEvent true
+                        }
+                    }
+                }
+                false
+            }
+            .combinedClickable(onLongClick = onLong, onClick = click),
         contentAlignment = Alignment.CenterStart,
     ) {
-        content()
+        if (showSelectedBar && (selected || focused)) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(vertical = 8.dp)
+                    .width(3.dp)
+                    .height(22.dp)
+                    .clip(PillShape)
+                    .background(accentColor)
+            )
+        }
+        Box(
+            Modifier.padding(
+                start = if (showSelectedBar) horizontalPadding + 2.dp else horizontalPadding,
+                end = horizontalPadding,
+                top = verticalPadding,
+                bottom = verticalPadding,
+            ),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            content()
+        }
     }
     LaunchedEffect(initial) {
         if (initial) runCatching { requester.requestFocus() }
@@ -210,6 +294,7 @@ fun Chip(
     selected: Boolean = false,
     accentColor: Color = Cyan,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
     onFocus: (() -> Unit)? = null,
     onLong: (() -> Unit)? = null,
     click: () -> Unit,
@@ -219,12 +304,14 @@ fun Chip(
         initial = initial,
         selected = selected,
         accentColor = accentColor,
+        focusRequester = focusRequester,
         onFocus = onFocus,
         onLong = onLong,
         click = click,
     ) {
         Label(
             text = text,
+            size = 14,
             color = if (selected) accentColor else Snow,
             weight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
@@ -239,13 +326,20 @@ fun SettingRow(
     checked: Boolean? = null,
     selected: Boolean = false,
     initial: Boolean = false,
+    accentColor: Color = Cyan,
+    onLeft: (() -> Unit)? = null,
+    onRight: (() -> Unit)? = null,
     onLong: (() -> Unit)? = null,
     click: () -> Unit,
 ) {
+    val adjustable = onLeft != null || onRight != null
     Tile(
         modifier = Modifier.fillMaxWidth(),
         selected = selected,
         initial = initial,
+        accentColor = accentColor,
+        onLeft = onLeft,
+        onRight = onRight,
         onLong = onLong,
         click = click,
     ) {
@@ -254,15 +348,18 @@ fun SettingRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Label(title, size = 15, weight = FontWeight.Medium, color = Snow)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Label(title, size = 14, weight = FontWeight.Medium, color = Snow)
                 if (subtitle.isNotEmpty()) {
-                    Label(subtitle, size = 12, color = Muted, maxLines = 2)
+                    Label(subtitle, size = 11, color = Muted, maxLines = 2)
                 }
             }
             when {
                 checked != null -> TogglePill(checked)
-                value != null -> Badge(value, color = if (selected) Gold else Cyan)
+                value != null -> {
+                    val display = if (adjustable) "‹ $value ›" else value
+                    Badge(display, color = if (selected) Gold else accentColor)
+                }
             }
         }
     }
@@ -282,7 +379,7 @@ fun Pairing(
             .widthIn(max = 560.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(PanelColor)
-            .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(20.dp))
+            .border(1.dp, Hairline, RoundedCornerShape(20.dp))
             .padding(horizontal = 28.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -351,34 +448,45 @@ fun Logo(station: Station, size: Dp = 38.dp) {
     Box(
         Modifier
             .size(size)
-            .clip(RoundedCornerShape(11.dp))
-            .background(Brush.linearGradient(listOf(Color(0xff145b82), Color(0xff243652)))),
+            .clip(RoundedCornerShape((size.value * 0.26f).dp))
+            .background(Brush.linearGradient(listOf(Color(0xff144b73), Color(0xff1e293b))))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape((size.value * 0.26f).dp)),
         contentAlignment = Alignment.Center,
     ) {
         val loader = LocalLogoLoader.current
         var failed by remember(station.logo, loader) { mutableStateOf(false) }
         if (station.logo.isBlank() || failed) {
-            Label(station.name.take(1).ifEmpty { "TV" }, size = 17, weight = FontWeight.Bold)
+            val badgeText = when {
+                station.isRadio -> "FM"
+                station.name.startsWith("CCTV", true) -> station.name.take(5)
+                else -> station.name.take(2).ifEmpty { "TV" }
+            }
+            Label(
+                badgeText,
+                size = if (badgeText.length > 2) 10 else 15,
+                weight = FontWeight.Bold,
+                color = Cyan,
+            )
         } else {
             AsyncImage(
                 model = station.logo,
                 imageLoader = loader,
                 contentDescription = station.name,
                 onError = { failed = true },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().padding(2.dp),
             )
         }
     }
 }
 
 @Composable
-fun Timeline(programme: Programme, now: Long) {
+fun Timeline(programme: Programme, now: Long, height: Dp = 3.dp) {
     val duration = (programme.end - programme.start).coerceAtLeast(1L)
     val amount = ((now - programme.start).toFloat() / duration).coerceIn(0f, 1f)
     Box(
         Modifier
             .fillMaxWidth()
-            .height(3.dp)
+            .height(height)
             .clip(PillShape)
             .background(Color.White.copy(alpha = 0.16f))
     ) {
@@ -386,8 +494,88 @@ fun Timeline(programme: Programme, now: Long) {
             Modifier
                 .fillMaxWidth(amount)
                 .fillMaxHeight()
-                .background(Brush.horizontalGradient(listOf(Color(0xff0ea5e9), Cyan)))
+                .background(Brush.horizontalGradient(listOf(Color(0xff0284c7), Cyan)))
         )
+    }
+}
+
+@Composable
+private fun RadioStage(
+    station: Station,
+    programme: Programme?,
+    now: Long,
+    isPlaying: Boolean,
+    isMuted: Boolean,
+    quality: String,
+) {
+    val transition = rememberInfiniteTransition(label = "eq")
+    val barHeights = listOf(
+        transition.animateFloat(0.25f, 1f, infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b0"),
+        transition.animateFloat(0.45f, 0.95f, infiniteRepeatable(tween(560, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b1"),
+        transition.animateFloat(0.2f, 1f, infiniteRepeatable(tween(380, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b2"),
+        transition.animateFloat(0.5f, 0.85f, infiniteRepeatable(tween(610, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b3"),
+        transition.animateFloat(0.3f, 0.92f, infiniteRepeatable(tween(470, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b4"),
+    )
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xff0f2744), Color(0xff0a111f), Night),
+                )
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier
+                .widthIn(max = 460.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(PanelColor.copy(alpha = 0.92f))
+                .border(1.dp, Cyan.copy(alpha = 0.25f), RoundedCornerShape(24.dp))
+                .padding(horizontal = 32.dp, vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Logo(station, size = 76.dp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Badge("音频广播", color = Violet)
+                    Badge(station.group, color = Subtle)
+                    if (quality.isNotEmpty()) Badge(quality, color = Cyan)
+                }
+                Label(station.name, size = 24, weight = FontWeight.Bold, align = TextAlign.Center, maxLines = 2)
+            }
+            Row(
+                Modifier.height(34.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                barHeights.forEach { anim ->
+                    val frac = if (isPlaying && !isMuted) anim.value else 0.22f
+                    Box(
+                        Modifier
+                            .width(7.dp)
+                            .fillMaxHeight(frac)
+                            .clip(PillShape)
+                            .background(Brush.verticalGradient(listOf(Cyan, Violet)))
+                    )
+                }
+            }
+            if (programme != null) {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Label("正在播出：${programme.title}", size = 14, color = Subtle, align = TextAlign.Center, maxLines = 2)
+                    Timeline(programme, now, height = 4.dp)
+                }
+            }
+        }
     }
 }
 
@@ -726,7 +914,7 @@ fun ToastOverlay(message: String, tick: Int) {
     Box(
         Modifier
             .fillMaxSize()
-            .padding(top = 24.dp, start = 24.dp, end = 24.dp),
+            .padding(top = 22.dp, start = 24.dp, end = 24.dp),
         contentAlignment = Alignment.TopCenter,
     ) {
         AnimatedVisibility(
@@ -740,7 +928,7 @@ fun ToastOverlay(message: String, tick: Int) {
                     .clip(PillShape)
                     .background(PanelColor)
                     .border(1.dp, Cyan.copy(alpha = 0.45f), PillShape)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -751,6 +939,131 @@ fun ToastOverlay(message: String, tick: Int) {
     }
 }
 
+private val replaySpeeds = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+
+@UnstableApi
+@Composable
+fun ReplayControlBar(tv: Tv, s: Settings, session: CatchupSession) {
+    val ctrl = tv.controller
+    val totalMs = ctrl.durationMs.takeIf { it > 0L }
+        ?: (session.programme.end - session.programme.start).coerceAtLeast(1000L)
+    val posMs = ctrl.positionMs.coerceIn(0L, totalMs)
+    val bufMs = ctrl.bufferedPositionMs.coerceIn(posMs, totalMs)
+    val progress = (posMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+    val buffered = (bufMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Shade)
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { tv.replayHudVisible = false })
+            }
+            .padding(horizontal = 28.dp, vertical = 22.dp),
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .pointerInput(Unit) {
+                    detectTapGestures(onTap = { tv.showReplayHud() })
+                }
+                .clip(RoundedCornerShape(18.dp))
+                .background(PanelColor)
+                .border(1.dp, Gold.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Badge("回看中", color = Gold)
+                    Label(session.station.name, size = 15, color = Subtle, weight = FontWeight.Medium)
+                    Label("·", size = 15, color = Muted)
+                    Label(session.programme.title, modifier = Modifier.weight(1f, fill = false), size = 16, weight = FontWeight.SemiBold)
+                }
+                Label(
+                    "${time(session.programme.start)} - ${time(session.programme.end)}",
+                    size = 12,
+                    color = Muted,
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(PillShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(buffered)
+                            .fillMaxHeight()
+                            .background(Color.White.copy(alpha = 0.28f))
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxWidth(progress)
+                            .fillMaxHeight()
+                            .background(Brush.horizontalGradient(listOf(Gold, Cyan)))
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Label(formatDuration(posMs), size = 12, color = Snow)
+                    Label(formatDuration(totalMs), size = 12, color = Muted)
+                }
+            }
+
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Chip("-30秒") {
+                    ctrl.seekBy(-30_000L)
+                    tv.showReplayHud()
+                }
+                Chip(if (ctrl.isPlaying) "暂停" else "继续播放", initial = true, selected = true) {
+                    ctrl.togglePlayPause()
+                    tv.showReplayHud()
+                }
+                Chip("+30秒") {
+                    ctrl.seekBy(30_000L)
+                    tv.showReplayHud()
+                }
+                Chip("倍速 ${ctrl.playbackSpeed}x") {
+                    val idx = replaySpeeds.indexOfFirst { it > ctrl.playbackSpeed + 0.01f }.takeIf { it >= 0 } ?: 0
+                    ctrl.setSpeed(replaySpeeds[idx])
+                    tv.toast("回看倍速：${replaySpeeds[idx]}x")
+                    tv.showReplayHud()
+                }
+                Chip("上一节目") {
+                    if (!tv.stepCatchupProgramme(-1, s)) tv.toast("已是该频道最早可回看节目")
+                    tv.showReplayHud()
+                }
+                Chip("下一节目") {
+                    if (!tv.stepCatchupProgramme(1, s)) tv.toast("已到达最新节目")
+                    tv.showReplayHud()
+                }
+                Spacer(Modifier.weight(1f))
+                Chip("● 返回直播", selected = true, accentColor = Emerald) {
+                    tv.exitCatchup()
+                }
+            }
+        }
+    }
+}
+
+@UnstableApi
 @Composable
 fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
     var showPreviewSample by remember { mutableStateOf(false) }
@@ -777,11 +1090,27 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
 
     LaunchedEffect(tv.buffering, tv.playbackError) {
         if (tv.buffering && tv.playbackError.isEmpty()) {
-            delay(550)
+            delay(500)
             showBuffering = true
         } else {
             showBuffering = false
         }
+    }
+
+    val currentProg = remember(tv.guide, station.key, tv.now / 15_000L) {
+        tv.guide.currentProgramme(station.key, tv.now)
+    }
+
+    // Ambient audio stage for radio channels or audio-only streams
+    if ((station.isRadio || tv.controller.isAudioOnly) && tv.playbackError.isEmpty()) {
+        RadioStage(
+            station = station,
+            programme = tv.catchup?.programme ?: currentProg,
+            now = tv.now,
+            isPlaying = tv.controller.isPlaying,
+            isMuted = tv.controller.isMuted,
+            quality = tv.quality,
+        )
     }
 
     val liveCues = remember(rawCues, captionClock, s.mode) {
@@ -839,7 +1168,8 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
                 }
             } else {
                 val effectiveBottomPct = when {
-                    tv.panel == Panel.Quick -> maxOf(s.captionBottom, 28)
+                    tv.panel == Panel.Quick -> maxOf(s.captionBottom, 42)
+                    tv.replayHudVisible && tv.catchup != null -> maxOf(s.captionBottom, 34)
                     tv.banner -> maxOf(s.captionBottom, 26)
                     else -> s.captionBottom
                 }
@@ -863,22 +1193,45 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
         }
     }
 
-    Box(Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 20.dp)) {
+    Box(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 18.dp)) {
         if (tv.panel == Panel.None) {
             val clock = time(tv.now)
+            val sleepMin = tv.sleepRemainingMinutes()
             Row(
                 Modifier.align(Alignment.TopEnd),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                tv.catchup?.let { session ->
+                    val speedSuffix = if (tv.controller.playbackSpeed != 1f) " · ${tv.controller.playbackSpeed}x" else ""
+                    Row(
+                        Modifier
+                            .clip(PillShape)
+                            .background(Color(0xb8101724))
+                            .border(1.dp, Gold.copy(alpha = 0.55f), PillShape)
+                            .padding(horizontal = 11.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(Gold))
+                        Label("回看 · ${session.programme.title.take(14)}$speedSuffix", size = 12, color = Gold, weight = FontWeight.SemiBold)
+                    }
+                }
+                if (tv.controller.isMuted) {
+                    Badge("已静音", color = Coral, background = Color(0xb8101724))
+                }
+                if (sleepMin > 0) {
+                    Badge("定时 ${sleepMin}分", color = Violet, background = Color(0xb8101724))
+                }
                 if (s.clock == 1 || s.clock >= 2 && (clock.endsWith(":00") || s.clock == 3 && clock.endsWith(":30"))) {
                     Box(
                         Modifier
                             .clip(PillShape)
-                            .background(Color(0x88080b10))
+                            .background(Color(0x98080c14))
+                            .border(1.dp, Hairline, PillShape)
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
-                        Label(clock, size = 18, weight = FontWeight.Medium)
+                        Label(clock, size = 16, weight = FontWeight.Medium)
                     }
                 }
                 if (subtitle != null) {
@@ -890,12 +1243,13 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
                     Row(
                         Modifier
                             .clip(PillShape)
-                            .background(Color(0x88080b10))
+                            .background(Color(0x98080c14))
+                            .border(1.dp, color.copy(alpha = 0.35f), PillShape)
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(color))
                         if (subtitle.status != "识别中") {
                             Label(subtitle.status, size = 12, color = color, weight = FontWeight.Medium)
                         }
@@ -903,47 +1257,123 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
                 }
             }
 
-            if (tv.banner && tv.playbackError.isEmpty()) {
-                val entries = tv.guide[station.key].orEmpty()
-                val p = entries.indexOfFirst { tv.now in it.start until it.end }
-                val pref = s.translation[station.key]
-                Row(
+            // Cinema bottom info banner (uses displayStation for zero-latency channel zapping)
+            val bannerStation = tv.displayStation ?: station
+            val bannerIdx = tv.displayIndex
+            val isSamePlaying = bannerStation.key == station.key
+            val showBanner = tv.banner && tv.playbackError.isEmpty() && !(tv.catchup != null && tv.replayHudVisible)
+
+            AnimatedVisibility(
+                visible = showBanner,
+                modifier = Modifier.align(Alignment.BottomCenter),
+                enter = fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 },
+                exit = fadeOut(tween(220)) + slideOutVertically(tween(200)) { it / 3 },
+            ) {
+                val entries = tv.guide[bannerStation.key].orEmpty()
+                val p = entries.currentIndexAt(tv.now)
+                val pref = s.translation[bannerStation.key]
+                val activeCatchup = tv.catchup?.takeIf { it.station.key == bannerStation.key }
+
+                Column(
                     Modifier
-                        .align(Alignment.BottomStart)
-                        .widthIn(max = 540.dp)
-                        .shadow(16.dp, CardShape)
-                        .clip(CardShape)
+                        .fillMaxWidth()
+                        .shadow(18.dp, RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(PanelColor)
-                        .border(1.dp, Color.White.copy(alpha = 0.12f), CardShape)
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        .border(1.dp, Hairline, RoundedCornerShape(18.dp))
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Logo(station, size = 44.dp)
-                    Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Badge((tv.index + 1).toString().padStart(2, '0'), color = Cyan)
-                            Label(station.name, size = 19, weight = FontWeight.SemiBold)
-                            if (station.key in s.favorites) Label("★", size = 15, color = Gold)
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Badge("线路 ${tv.line + 1}/${station.routes.size}", color = Subtle, background = Color.White.copy(alpha = 0.08f))
-                            if (tv.quality.isNotEmpty()) Badge(tv.quality, color = Cyan)
-                            if (pref?.enabled == true) {
-                                val srcCode = subtitle?.lang?.takeIf { it.isNotEmpty() } ?: pref.source
-                                val langText = if (s.mode == 3) "${languageLabel(srcCode)}听写"
-                                else "${languageLabel(srcCode)} → ${languageLabel(s.target)}"
-                                Badge(langText, color = Gold)
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Logo(bannerStation, size = 48.dp)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Badge((bannerIdx + 1).toString().padStart(2, '0'), color = Cyan)
+                                Label(bannerStation.name, size = 20, weight = FontWeight.Bold)
+                                Badge(bannerStation.group, color = Subtle, background = Color.White.copy(alpha = 0.08f))
+                                if (bannerStation.key in s.favorites) Label("★", size = 15, color = Gold)
+                                if (activeCatchup != null) Badge("回看中", color = Gold)
+                                else if (bannerStation.hasCatchup && entries.isNotEmpty()) Badge("支持回看", color = Emerald)
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val lineNum = if (isSamePlaying) tv.line + 1 else 1
+                                Badge(
+                                    "线路 $lineNum/${bannerStation.routes.size}",
+                                    color = Subtle,
+                                    background = Color.White.copy(alpha = 0.08f),
+                                )
+                                if (isSamePlaying && tv.quality.isNotEmpty()) {
+                                    Badge(tv.quality, color = Cyan)
+                                }
+                                if (pref?.enabled == true) {
+                                    val srcCode = if (isSamePlaying) {
+                                        subtitle?.lang?.takeIf { it.isNotEmpty() } ?: pref.source
+                                    } else pref.source
+                                    val langText = if (s.mode == 3) "${languageLabel(srcCode)}听写"
+                                    else "${languageLabel(srcCode)} → ${languageLabel(s.target)}"
+                                    Badge(langText, color = Gold)
+                                }
                             }
                         }
-                        if (p >= 0) {
-                            val next = entries.getOrNull(p + 1)?.title
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Label(time(tv.now), size = 20, weight = FontWeight.SemiBold, color = Snow)
                             Label(
-                                "正在播出：${entries[p].title}" + (next?.let { "   ·   稍后：$it" } ?: ""),
-                                size = 13,
-                                color = Subtle,
+                                if (activeCatchup != null) "左右键 快进退 · OK 控条" else "OK 选台 · 左右键 切线路 · 菜单 快捷",
+                                size = 11,
+                                color = Muted,
                             )
-                            Timeline(entries[p], tv.now)
+                        }
+                    }
+
+                    if (activeCatchup != null) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Label("正在回看：${activeCatchup.programme.title}", size = 13, color = Gold, weight = FontWeight.Medium)
+                            Label(
+                                "${time(activeCatchup.programme.start)} - ${time(activeCatchup.programme.end)}",
+                                size = 12,
+                                color = Muted,
+                            )
+                        }
+                    } else if (p >= 0) {
+                        val curr = entries[p]
+                        val next = entries.getOrNull(p + 1)
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Label(
+                                    "正在播出：${curr.title}（${time(curr.start)} - ${time(curr.end)}）",
+                                    modifier = Modifier.weight(1f),
+                                    size = 13,
+                                    color = Snow,
+                                    weight = FontWeight.Medium,
+                                )
+                                if (next != null) {
+                                    Spacer(Modifier.width(14.dp))
+                                    Label(
+                                        "稍后 ${time(next.start)} ${next.title}",
+                                        size = 12,
+                                        color = Muted,
+                                    )
+                                }
+                            }
+                            Timeline(curr, tv.now, height = 3.5.dp)
                         }
                     }
                 }
@@ -965,38 +1395,62 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
                     }
                 }
             }
+            val bitrate = tv.controller.videoBitrateKbps.takeIf { it > 0 }?.let { " · ${it}kbps" }.orEmpty()
             val subMetrics = subtitle?.let {
-                "  |  ${it.status} ${languageLabel(it.lang)}  取音→回包 ${it.audioAge}ms  ASR ${it.asr}ms  译 ${it.latency}ms"
+                "  |  ${it.status} ${languageLabel(it.lang)}  延迟 ${it.audioAge}ms  ASR ${it.asr}ms  译 ${it.latency}ms"
             }.orEmpty()
             Label(
-                "UI ${fps}fps  ·  ${tv.quality.ifEmpty { "缓冲中" }}  ·  ${tv.route?.host.orEmpty()}$subMetrics",
+                "UI ${fps}fps  ·  ${tv.quality.ifEmpty { "缓冲中" }}$bitrate  ·  ${tv.route?.displayLabel.orEmpty()}$subMetrics",
                 Modifier
                     .align(Alignment.TopStart)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xb8080b10))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                size = 12,
+                    .background(Color(0xb8080c14))
+                    .border(1.dp, Hairline, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                size = 11,
                 color = Subtle,
             )
         }
 
-        if (showBuffering && tv.panel == Panel.None && tv.playbackError.isEmpty()) {
+        if (!tv.controller.isPlaying && tv.panel == Panel.None && !tv.replayHudVisible && tv.playbackError.isEmpty() && !showBuffering) {
             Row(
                 Modifier
                     .align(Alignment.Center)
                     .clip(PillShape)
                     .background(PanelColor)
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), PillShape)
-                    .padding(horizontal = 18.dp, vertical = 12.dp),
+                    .border(1.dp, Cyan.copy(alpha = 0.45f), PillShape)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(Modifier.size(8.dp).clip(CircleShape).background(Gold))
+                Label("已暂停 · 按播放键继续", size = 14, weight = FontWeight.Medium)
+            }
+        }
+
+        if (showBuffering && tv.panel == Panel.None && tv.playbackError.isEmpty()) {
+            val elapsedSec = ((tv.now - tv.bufferingSince).coerceAtLeast(0L) / 1000L)
+            Row(
+                Modifier
+                    .align(Alignment.Center)
+                    .clip(PillShape)
+                    .background(PanelColor)
+                    .border(1.dp, Cyan.copy(alpha = 0.3f), PillShape)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Spinner(Modifier.size(20.dp), Cyan)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Label("正在缓冲 · ${station.name}", size = 14, weight = FontWeight.Medium)
+                    val modeText = if (tv.catchup != null) "正在加载回看" else "正在缓冲"
+                    Label(
+                        "$modeText · ${station.name}" + if (elapsedSec >= 2) " (${elapsedSec}s)" else "",
+                        size = 14,
+                        weight = FontWeight.Medium,
+                    )
                     Label(
                         "线路 ${tv.line + 1}/${station.routes.size}" +
-                            (tv.route?.host?.takeIf(String::isNotBlank)?.let { " · $it" } ?: ""),
+                            (tv.route?.displayLabel?.takeIf(String::isNotBlank)?.let { " · $it" } ?: ""),
                         size = 11,
                         color = Muted,
                     )
@@ -1008,7 +1462,7 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
             Column(
                 Modifier
                     .align(Alignment.Center)
-                    .widthIn(max = 500.dp)
+                    .widthIn(max = 560.dp)
                     .shadow(18.dp, RoundedCornerShape(18.dp))
                     .clip(RoundedCornerShape(18.dp))
                     .background(PanelColor)
@@ -1017,22 +1471,30 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Badge("播放中断", color = Coral)
-                Label("${station.name}（线路 ${tv.line + 1}/${station.routes.size}）", size = 17, weight = FontWeight.SemiBold)
+                Badge(if (tv.catchup != null) "回看播放中断" else "播放中断", color = Coral)
+                Label("${station.name}（线路 ${tv.line + 1}/${station.routes.size}）", size = 18, weight = FontWeight.SemiBold)
                 Label(tv.playbackError, size = 13, color = Subtle, maxLines = 3, align = TextAlign.Center)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Chip("重试播放", initial = true) { tv.retryPlayback() }
-                    if (station.routes.size > 1) {
+                    if (tv.catchup != null) {
+                        Chip("返回直播", initial = true, selected = true, accentColor = Emerald) { tv.exitCatchup() }
+                    }
+                    Chip("重试播放", initial = tv.catchup == null) { tv.retryPlayback() }
+                    if (station.routes.size > 1 && tv.catchup == null) {
                         Chip("切换线路") { tv.showRoutePicker = true }
                     }
                     Chip("下一频道") { tv.select(tv.index + if (s.reverse) -1 else 1, s) }
-                    Chip("选台") { tv.panel = Panel.Channels }
+                    Chip("选台") { tv.openChannels() }
                     Chip("设置") { tv.openSettings(3) }
                 }
             }
         }
+    }
+
+    val catchupSession = tv.catchup
+    if (catchupSession != null && tv.replayHudVisible && tv.panel == Panel.None && tv.playbackError.isEmpty()) {
+        ReplayControlBar(tv, s, catchupSession)
     }
 }
