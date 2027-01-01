@@ -78,6 +78,11 @@ val targetLanguages: LinkedHashMap<String, String> = linkedMapOf(
 fun languageLabel(code: String): String =
     sourceLanguages[code] ?: targetLanguages[code] ?: code
 
+// TinyLID returns the best installed candidate even on ambiguous speech.
+// A weak guess may be used for this stream, but must not pin later visits to it.
+internal fun shouldRememberLanguage(source: String, lang: String, confidence: Double): Boolean =
+    source == "auto" && lang != "auto" && lang in sourceLanguages && confidence in 0.5..1.0
+
 fun backendUrl(ws: String): HttpUrl? {
     val trimmed = ws.trim()
     if (!trimmed.startsWith("ws://") && !trimmed.startsWith("wss://")) return null
@@ -318,7 +323,9 @@ class SubtitleClient(transport: OkHttpClient) {
                                         subtitle.value = when (event.optString("type")) {
                                             "lang.detected" -> {
                                                 val lang = event.optString("lang")
-                                                detected(channel, lang)
+                                                if (shouldRememberLanguage(channel.source, lang, event.optDouble("confidence"))) {
+                                                    detected(channel, lang)
+                                                }
                                                 prev.copy(status = "识别中", lang = lang)
                                             }
                                             "subtitle.partial", "subtitle.commit" -> {

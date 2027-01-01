@@ -500,6 +500,10 @@ private fun OutlinedSubtitleText(
     }
 }
 
+// Exiting rows stay composed briefly even after a channel change clears the list.
+internal fun latestTranslation(cues: List<SubtitleCue>): Long? =
+    cues.lastOrNull { it.translated.isNotBlank() }?.segment
+
 @Composable
 fun Caption(
     s: Settings,
@@ -606,6 +610,7 @@ fun Caption(
             }
         } else {
             val visibleCues = cues.takeLast(2)
+            val translatedSeg = latestTranslation(visibleCues)
             val latestSeg = visibleCues.lastOrNull()?.segment ?: -1L
             AnimatedVisibility(
                 visible = visibleCues.isNotEmpty(),
@@ -658,13 +663,15 @@ fun Caption(
                                         FontStyle.Italic
                                     },
                                 )
+                                // A new ASR draft often arrives before the previous translation.
+                                // Keep two lines for the newest available translation until replaced.
+                                val limit = if (isLatest || (main && cue.segment == translatedSeg)) 2 else 1
                                 val trimmed = if (hasBounded) {
                                     val layout = measurer.measure(
                                         text = text,
                                         style = style,
                                         constraints = Constraints(maxWidth = maxTextPx),
                                     )
-                                    val limit = if (isLatest) 2 else 1
                                     if (layout.lineCount <= limit) text
                                     else text.substring(layout.getLineStart(layout.lineCount - limit))
                                 } else text
@@ -674,7 +681,7 @@ fun Caption(
                                     color = if (main) Snow else Subtle,
                                     outline = s.outline,
                                     style = style,
-                                    maxLines = if (isLatest) 2 else 1,
+                                    maxLines = limit,
                                 )
                             }
                         }

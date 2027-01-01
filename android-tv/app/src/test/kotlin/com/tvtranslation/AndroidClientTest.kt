@@ -6,10 +6,12 @@ import com.tvtranslation.data.Settings
 import com.tvtranslation.data.playlist
 import com.tvtranslation.player.PcmResampler
 import com.tvtranslation.translation.SubtitleCue
+import com.tvtranslation.ui.latestTranslation
 import com.tvtranslation.translation.activeRollingCues
 import com.tvtranslation.translation.applyCueTranslation
 import com.tvtranslation.translation.backendUrl
 import com.tvtranslation.translation.languageLabel
+import com.tvtranslation.translation.shouldRememberLanguage
 import com.tvtranslation.translation.upsertCue
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -22,6 +24,26 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class AndroidClientTest {
+    @Test
+    fun translationRemainsReadableUntilReplacedOrCleared() {
+        val old = SubtitleCue(1, "Hello", "你好")
+        val draft = SubtitleCue(2, "Goodbye")
+        assertTrue(latestTranslation(listOf(old, draft)) == 1L)
+        assertTrue(latestTranslation(listOf(old, draft.copy(translated = "再见"))) == 2L)
+        assertTrue(latestTranslation(emptyList()) == null)
+    }
+
+    @Test
+    fun ambiguousDetectionIsNotPinnedToTheChannel() {
+        for (lang in listOf("en", "ja", "ko")) {
+            assertTrue(shouldRememberLanguage("auto", lang, 0.65))
+            assertTrue(!shouldRememberLanguage("auto", lang, 0.10))
+            assertTrue(!shouldRememberLanguage("auto", lang, Double.NaN))
+            assertTrue(!shouldRememberLanguage("ja", lang, 0.90))
+        }
+        assertTrue(!shouldRememberLanguage("auto", "unknown", 0.95))
+    }
+
     @Test
     fun parseM3uAndTvBoxPlaylist() {
         val m3u = """

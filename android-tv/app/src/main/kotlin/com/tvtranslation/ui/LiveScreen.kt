@@ -217,6 +217,7 @@ private fun Playback(tv: Tv, s: Settings, station: Station, route: Route, pref: 
                 if (key != null && client.broadcast.value === channel) {
                     tv.edit {
                         val setting = it.translation[key] ?: return@edit it
+                        if (setting.source != "auto" || !setting.enabled) return@edit it
                         it.copy(translation = it.translation + (key to setting.copy(detected = lang)))
                     }
                 }
