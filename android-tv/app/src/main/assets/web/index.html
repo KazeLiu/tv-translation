@@ -15,6 +15,7 @@ input,select,button{display:block;width:100%;margin-top:6px;font:inherit;font-si
 button{cursor:pointer;color:var(--accent);font-weight:650;margin-top:16px}
 .primary{background:#38bdf8;color:#061627;border:0}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid>*{min-width:0}
+[hidden]{display:none!important}.actions button{white-space:nowrap;padding-inline:4px}button:disabled{opacity:.6}
 footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(644px,100%);padding:12px 18px;border-radius:18px 18px 0 0}
 footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywhere}output:not(:empty){padding:8px 0}
 </style>
@@ -40,17 +41,21 @@ footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywher
 <label>缓存小时数<input name="cacheHours" type="number" min="0" max="168" required></label>
 </section>
 <section>
-<h2>实时翻译</h2>
-<label>服务地址<input name="ws" type="url" placeholder="ws://192.168.1.2:18080/ws/translate"></label>
-<label>访问令牌<input name="token" type="password" autocomplete="new-password"></label>
-<label>目标语言<select name="target"><option value="zh-CN">简体中文</option><option value="zh-TW">繁體中文</option><option value="en">English</option><option value="ja">日本語</option><option value="ko">한국어</option></select></label>
-<label>翻译模型<select name="translationModel"><option value="auto">自动优先小模型</option><option value="opus">英译中专项</option><option value="m2m100">通用 M2M100</option></select></label>
-<button type="button" id="probe">检测翻译服务</button><output id="result"></output>
-<button type="button" id="preview">用已保存的设置试译英语</button><output id="translation"></output>
+<h2>风语字幕</h2>
+<label>服务地址<input name="ws" type="url" placeholder="ws://192.168.1.2:18080" autocomplete="off"></label>
+<label>访问令牌<input name="token" type="password" autocomplete="new-password" placeholder="AUTH_TOKEN"></label>
+<div class="grid">
+<label>字幕内容<select name="mode"><option value="0">上译下原</option><option value="1">上原下译</option><option value="2">仅译文</option><option value="3">仅原文</option></select></label>
+<label id="targetField">翻译成<select name="target"></select></label>
+</div>
+<div class="grid actions">
+<button type="button" id="probe">检测连接</button>
+<button type="button" id="preview">试译</button>
+</div>
+<output id="result" role="status"></output>
 </section>
 <section>
 <h2>字幕样式</h2>
-<label>显示顺序<select name="mode"><option value="0">上译下原</option><option value="1">上原下译</option><option value="2">仅译文</option><option value="3">仅原文</option></select></label>
 <div class="grid">
 <label>主字幕字号<input name="size" type="number" min="14" max="44" required></label>
 <label>描边粗细<input name="outline" type="number" min="0" max="5" required></label>
@@ -94,27 +99,50 @@ form.elements.background.oninput=()=>{el('bgVal').textContent=form.elements.back
 el('connect').onclick=action('error',async()=>{
   const settings=JSON.parse(await api('settings'))
   el('logs').textContent=settings.logs.join('\n')
+  form.elements.target.replaceChildren(...Object.entries(settings.targets).map(([value,label])=>new Option(label,value)))
   for(const field of form.elements) if(field.name in settings) field.value=settings[field.name]
   el('bgVal').textContent=form.elements.background.value
-  form.elements.token.placeholder=settings.hasToken?'留空保留，修改地址时需重新填写':'AUTH_TOKEN'
+  rememberService(settings.ws,settings.hasToken)
   el('pair').hidden=true
   form.hidden=false
   return ''
 })
 form.onsubmit=action('message',async()=>{
-  const result=await api('settings',JSON.stringify(Object.fromEntries(new FormData(form))))
-  form.elements.token.value=''
+  const data=Object.fromEntries(new FormData(form))
+  const result=await api('settings',JSON.stringify(data))
+  const address=data.ws.trim()
+  const retained=data.token.trim()!=='' || (address===savedAddress && hasToken)
+  if(form.elements.token.value===data.token) form.elements.token.value=''
+  rememberService(address,retained)
   return result
 })
-el('preview').onclick=action('translation',()=>api('translation/preview','{}'))
-el('probe').onclick=action('result',async()=>{
-  const payload=JSON.stringify({ws:form.elements.ws.value.trim(),globalProxy:form.elements.globalProxy.value.trim()})
-  const status=JSON.parse(await api('translation/test',payload))
-  const models=status.translation?.models
-  const state=key=>({loaded:'已加载',installed:'待加载',translation_model_load_failed:'加载失败'}[models[key]]||'未安装')
-  return status.latency_ms+' ms · 识别 '+status.languages.join(' / ')+' · 已加载 '+(status.loaded_models.join(' / ')||'无')
-    +(models?' · 英译中'+state('opus')+' · 通用'+state('m2m100'):'')
-})
+let savedAddress='',hasToken=false,revision=0
+function rememberService(address,configured){
+  savedAddress=address
+  hasToken=configured
+  renderService()
+}
+function renderService(){
+  revision++
+  const {ws,token,mode,target}=form.elements
+  token.placeholder=hasToken&&ws.value.trim()===savedAddress?'已保存，留空保留':'请输入 AUTH_TOKEN'
+  el('targetField').hidden=el('preview').hidden=mode.value==='3'
+  el('preview').textContent='试译 · '+(target.selectedOptions[0]?.text||'')
+  el('result').textContent=''
+}
+for(const name of ['ws','mode','target','token']) form.elements[name].oninput=renderService
+for(const id of ['preview','probe']) el(id).onclick=async()=>{
+  const {ws,token,target}=form.elements, version=++revision
+  el('result').textContent=id==='probe'?'正在检测…':'正在试译…'
+  el('probe').disabled=el('preview').disabled=true
+  try{
+    const body=JSON.stringify({ws:ws.value.trim(),token:token.value,target:target.value})
+    const text=await api('translation/'+(id==='probe'?'test':'preview'),body)
+    if(version===revision) el('result').textContent=text
+  }catch(e){
+    if(version===revision) el('result').textContent=e.message
+  }finally{el('probe').disabled=el('preview').disabled=false}
+}
 el('refreshLogs').onclick=action('logs',async()=>{
   const settings=JSON.parse(await api('settings'))
   return settings.logs.join('\n')||'暂无日志'

@@ -4,15 +4,15 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.net.ConnectivityManager
 import android.os.Build
-import android.os.SystemClock
 import android.widget.Toast
 import com.tvtranslation.system.Journal
 import com.tvtranslation.system.install
 import org.json.JSONArray
 import com.tvtranslation.data.*
 import com.tvtranslation.translation.backendUrl
-import com.tvtranslation.translation.translationModels
-import com.tvtranslation.translation.previewEnglish
+import com.tvtranslation.translation.probeTranslationBackend
+import com.tvtranslation.translation.previewTranslation
+import com.tvtranslation.translation.targetLanguages
 import io.ktor.http.*
 import io.ktor.server.application.*
 import io.ktor.server.cio.CIO
@@ -27,7 +27,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import okhttp3.Request
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -69,8 +68,8 @@ class Remote(private val activity: Activity) {
         val ua = optString("ua", old.ua).trim()
         val ws = optString("ws", old.ws).trim()
         val target = optString("target", old.target)
-        val model = optString("translationModel", old.translationModel)
-        require(model in translationModels)
+        val token = optString("token").trim().ifEmpty { if (ws == old.ws) old.token else "" }
+        require(token.all { it.code in 33..126 })
         val api = optString("releaseApi", old.releaseApi).trim()
         val proxy = optString("proxy", old.proxy).trim()
         val network = NetworkSettings(
@@ -84,11 +83,10 @@ class Remote(private val activity: Activity) {
         require(listOf(playlist, epg).all { it.isEmpty() || it.toHttpUrlOrNull() != null })
         require(ua.isNotEmpty() && ua.all { it.code in 32..126 })
         require(ws.isEmpty() || backendUrl(ws) != null)
-        require(target in listOf("zh-CN", "zh-TW", "en", "ja", "ko"))
+        require(target in targetLanguages)
         return old.copy(playlist = playlist, epg = epg, ua = ua, ws = ws, target = target,
-            translationModel = model,
             releaseApi = api, proxy = proxy, network = network,
-            token = optString("token").ifEmpty { if (ws == old.ws) old.token else "" },
+            token = token,
             mode = optInt("mode", old.mode).coerceIn(0, 3),
             size = optInt("size", old.size).coerceIn(14, 44),
             captionAlign = optInt("captionAlign", old.captionAlign).coerceIn(0, 1),
@@ -97,6 +95,32 @@ class Remote(private val activity: Activity) {
             background = optInt("background", old.background).coerceIn(0, 100),
             outline = optInt("outline", old.outline).coerceIn(0, 5),
             cacheHours = optInt("cacheHours", old.cacheHours).coerceIn(0, 168))
+    }
+
+    private suspend fun testTranslation(call: ApplicationCall, preview: Boolean) {
+        val length = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull()
+        if (length == null || length !in 1L..16384L) {
+            call.respondText("请检查服务配置", status = HttpStatusCode.BadRequest)
+            return
+        }
+        try {
+            val saved = activity.settings.first()
+            val draft = JSONObject(call.receiveText())
+            val ws = draft.optString("ws", saved.ws).trim()
+            // Only reuse the TV credential with the saved endpoint and its saved transport.
+            val token = draft.optString("token").trim().ifEmpty { if (ws == saved.ws) saved.token else "" }
+            val target = draft.optString("target", saved.target)
+            require(target in targetLanguages)
+            val settings = saved.copy(ws = ws, token = token, target = target)
+            val result = if (preview) previewTranslation(settings) else probeTranslationBackend(settings)
+            call.respondText(result)
+        } catch (_: JSONException) {
+            call.respondText("配置格式错误", status = HttpStatusCode.BadRequest)
+        } catch (_: IllegalArgumentException) {
+            call.respondText("请检查地址、令牌和语言", status = HttpStatusCode.BadRequest)
+        } catch (e: IOException) {
+            call.respondText(e.message ?: "无法连接风语服务", status = HttpStatusCode.BadGateway)
+        }
     }
 
     private suspend fun upload(call: ApplicationCall) {
@@ -165,7 +189,7 @@ class Remote(private val activity: Activity) {
                         .put("releaseApi", s.releaseApi).put("proxy", s.proxy).put("logs", JSONArray(Journal.entries.value))
                         .put("ua", s.ua).put("ws", s.ws).put("hasToken", s.token.isNotEmpty())
                         .put("target", s.target).put("mode", s.mode).put("size", s.size)
-                        .put("translationModel", s.translationModel)
+                        .put("targets", JSONObject(targetLanguages))
                         .put("captionAlign", s.captionAlign)
                         .put("captionBottom", s.captionBottom).put("captionTop", s.captionTop)
                         .put("background", s.background).put("outline", s.outline).put("cacheHours", s.cacheHours)
@@ -189,48 +213,8 @@ class Remote(private val activity: Activity) {
                         call.respondText(message ?: "请检查地址、代理、语言和 UA", status = HttpStatusCode.BadRequest)
                     }
                 }
-                post("/translation/preview") {
-                    // Never send the stored token to an unsaved address from the browser.
-                    try {
-                        call.respondText(previewEnglish(activity.settings.first()))
-                    } catch (e: IOException) {
-                        call.respondText(e.message ?: "试译失败", status = HttpStatusCode.BadGateway)
-                    }
-                }
-                post("/translation/test") {
-                    val settings = activity.settings.first()
-                    val bodyText = call.receiveText()
-                    val override = runCatching { if (bodyText.isBlank()) null else JSONObject(bodyText) }.getOrNull()
-                    val ws = override?.optString("ws")?.trim()?.takeIf { it.isNotEmpty() } ?: settings.ws
-                    val globalProxy = override?.optString("globalProxy")?.trim()
-                    val network = try {
-                        if (globalProxy != null) NetworkSettings(globalProxy = globalProxy, githubProxy = settings.network.githubProxy)
-                        else settings.network
-                    } catch (e: IllegalArgumentException) {
-                        call.respondText(e.message ?: "代理地址格式错误", status = HttpStatusCode.BadRequest)
-                        return@post
-                    }
-                    val url = backendUrl(ws)
-                    if (url == null) {
-                        call.respondText("请先填写有效的 ws:// 或 wss:// 服务地址", status = HttpStatusCode.BadRequest)
-                        return@post
-                    }
-                    val request = Request.Builder().url(url.newBuilder().encodedPath("/healthz").query(null).build()).build()
-                    val start = SystemClock.elapsedRealtime()
-                    try {
-                        val result = withContext(Dispatchers.IO) {
-                            network.transport.newCall(request).execute().use {
-                                if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
-                                JSONObject(it.body!!.string()).put("latency_ms", SystemClock.elapsedRealtime() - start)
-                            }
-                        }
-                        call.respondText(result.toString(), ContentType.Application.Json)
-                    } catch (e: IOException) {
-                        call.respondText("无法连接服务：${e.message ?: "网络异常"}", status = HttpStatusCode.BadGateway)
-                    } catch (_: JSONException) {
-                        call.respondText("服务响应无效", status = HttpStatusCode.BadGateway)
-                    }
-                }
+                post("/translation/preview") { testTranslation(call, preview = true) }
+                post("/translation/test") { testTranslation(call, preview = false) }
                 post("/upload/apk") { uploads.withLock { upload(call) } }
             }
         }

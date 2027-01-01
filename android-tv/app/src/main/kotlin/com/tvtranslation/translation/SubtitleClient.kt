@@ -2,7 +2,6 @@ package com.tvtranslation.translation
 
 import android.os.SystemClock
 import androidx.media3.common.util.UnstableApi
-import com.tvtranslation.data.NetworkSettings
 import com.tvtranslation.data.Settings
 import com.tvtranslation.player.PcmTap
 import com.tvtranslation.system.Journal
@@ -46,22 +45,7 @@ data class Broadcast(
     val source: String,
     val target: String,
     val originalOnly: Boolean,
-    val translationModel: String,
 )
-
-data class BackendHealth(
-    val latencyMs: Long,
-    val languages: List<String>,
-    val loadedModels: List<String>,
-    val translationStatus: String,
-)
-
-val translationModels = linkedMapOf("auto" to "自动优先小模型", "opus" to "英译中专项", "m2m100" to "通用 M2M100")
-
-fun nextTranslationModel(current: String): String {
-    val keys = translationModels.keys.toList()
-    return keys[(keys.indexOf(current) + 1) % keys.size]
-}
 
 val sourceLanguages: LinkedHashMap<String, String> = linkedMapOf(
     "auto" to "自动",
@@ -72,6 +56,9 @@ val sourceLanguages: LinkedHashMap<String, String> = linkedMapOf(
     "zh" to "中文",
     "fr" to "法语",
     "de" to "德语",
+    "es" to "西班牙语",
+    "it" to "意大利语",
+    "pt" to "葡萄牙语",
 )
 
 val targetLanguages: LinkedHashMap<String, String> = linkedMapOf(
@@ -80,6 +67,12 @@ val targetLanguages: LinkedHashMap<String, String> = linkedMapOf(
     "en" to "英语",
     "ja" to "日语",
     "ko" to "韩语",
+    "yue" to "粤语",
+    "fr" to "法语",
+    "de" to "德语",
+    "es" to "西班牙语",
+    "it" to "意大利语",
+    "pt" to "葡萄牙语",
 )
 
 fun languageLabel(code: String): String =
@@ -88,7 +81,15 @@ fun languageLabel(code: String): String =
 fun backendUrl(ws: String): HttpUrl? {
     val trimmed = ws.trim()
     if (!trimmed.startsWith("ws://") && !trimmed.startsWith("wss://")) return null
-    return ("http" + trimmed.drop(2)).toHttpUrlOrNull()
+    val url = ("http" + trimmed.drop(2)).toHttpUrlOrNull() ?: return null
+    if (url.username.isNotEmpty() || url.password.isNotEmpty() || url.query != null || url.fragment != null) return null
+    val path = url.encodedPath.trimEnd('/')
+    val live = when {
+        path.isEmpty() -> "/ws/translate"
+        path.endsWith("/ws/vod") -> path.removeSuffix("/ws/vod") + "/ws/translate"
+        else -> path
+    }
+    return url.newBuilder().encodedPath(live).build()
 }
 
 private const val MAX_RETAINED_CUES = 6
@@ -167,8 +168,11 @@ private fun friendlyServerCode(code: String): String = when (code) {
     "model_pool_busy" -> "服务模型池繁忙"
     "translation_queue_full" -> "翻译队列繁忙"
     "translation_timeout" -> "翻译超时"
-    "translation_model_missing" -> "服务器未安装所选翻译包"
-    "translation_model_load_failed" -> "翻译包加载失败，请检查服务器文件"
+    "translation_request_failed", "index_unreachable" -> "Index 翻译服务未连接"
+    "index_loading" -> "Index 正在加载"
+    "index_model_mismatch" -> "请检查 Index 模型名称"
+    "index_unauthorized" -> "请检查服务端 Index 密钥"
+    "language_unavailable" -> "未安装当前识别语言"
     "unauthorized" -> "请检查服务访问令牌"
     "translation_language_unsupported" -> "翻译引擎不支持该语种"
     "unsupported_language", "missing_model", "model_not_found" -> "服务端缺少该语种模型"
@@ -176,64 +180,46 @@ private fun friendlyServerCode(code: String): String = when (code) {
     else -> code
 }
 
-suspend fun probeTranslationBackend(ws: String, network: NetworkSettings): BackendHealth {
-    val url = backendUrl(ws) ?: throw IOException("请填写有效的 ws:// 或 wss:// 服务地址")
+private suspend fun translationApi(s: Settings, api: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+    val url = backendUrl(s.ws) ?: throw IOException("请填写有效的风语服务地址")
+    if (s.token.isBlank() || s.token.any { it.code !in 33..126 }) throw IOException("请填写 AUTH_TOKEN")
+    val prefix = url.encodedPath.substringBeforeLast("/ws/translate", "")
     val request = Request.Builder()
-        .url(url.newBuilder().encodedPath("/healthz").query(null).build())
-        .build()
-    val start = SystemClock.elapsedRealtime()
-    return withContext(Dispatchers.IO) {
-        network.transport.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val body = response.body?.string() ?: throw IOException("空响应")
-            val json = try {
-                JSONObject(body)
-            } catch (_: JSONException) {
-                throw IOException("服务响应格式无效")
-            }
-            val languages = json.optJSONArray("languages")?.let { arr ->
-                List(arr.length()) { arr.optString(it) }.filter(String::isNotBlank)
-            }.orEmpty()
-            val loaded = json.optJSONArray("loaded_models")?.let { arr ->
-                List(arr.length()) { arr.optString(it) }.filter(String::isNotBlank)
-            }.orEmpty()
-            BackendHealth(
-                translationStatus = json.optJSONObject("translation")?.optJSONObject("models")?.let { models ->
-                    listOf("opus" to "英译中", "m2m100" to "通用").joinToString(" · ") { (key, name) ->
-                        val state = when (models.optString(key)) {
-                            "installed" -> "待加载"
-                            "loaded" -> "已加载"
-                            "translation_model_load_failed" -> "加载失败"
-                            else -> "未安装"
-                        }
-                        "$name$state"
-                    }
-                }.orEmpty(),
-                latencyMs = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1),
-                languages = languages,
-                loadedModels = loaded,
-            )
-        }
+        .url(url.newBuilder().encodedPath("$prefix/api/translation/$api").build())
+        .header("Authorization", "Bearer ${s.token}")
+    if (body != null) request.post(body.toString().toRequestBody("application/json".toMediaType()))
+    s.network.transport.newBuilder().followRedirects(false).build().newCall(request.build()).execute().use { response ->
+        if (response.code == 401 || response.code == 403) throw IOException("访问令牌无效，请检查 AUTH_TOKEN")
+        if (response.code == 404) throw IOException("请检查风语地址或升级服务")
+        val result = try { JSONObject(response.body?.string().orEmpty()) }
+            catch (_: JSONException) { throw IOException("服务响应无效") }
+        if (!response.isSuccessful) throw IOException(friendlyServerCode(result.optString("error", "HTTP ${response.code}")))
+        result
     }
 }
 
-suspend fun previewEnglish(s: Settings): String = withContext(Dispatchers.IO) {
-    val url = backendUrl(s.ws) ?: throw IOException("请先配置翻译服务地址")
-    if (s.token.isBlank() || s.token.any { it.code !in 32..126 }) throw IOException("请检查服务访问令牌")
-    val body = JSONObject().put("source_lang", "en").put("target_lang", "zh-CN")
-        .put("translation_model", s.translationModel).put("text", "The next train arrives at noon.")
-    val request = Request.Builder()
-        .url(url.newBuilder().encodedPath("/api/translation/test").query(null).build())
-        .header("Authorization", "Bearer ${s.token}")
-        .post(body.toString().toRequestBody("application/json".toMediaType()))
-        .build()
-    s.network.transport.newBuilder().followRedirects(false).build().newCall(request).execute().use { response ->
-        val json = try { JSONObject(response.body?.string().orEmpty()) }
-            catch (_: JSONException) { throw IOException("服务未支持试译或返回无效响应") }
-        if (!response.isSuccessful) throw IOException(friendlyServerCode(json.optString("error", "HTTP ${response.code}")))
-        val translated = json.optString("translated").takeIf { it.isNotBlank() } ?: throw IOException("未收到译文")
-        "$translated · ${json.optLong("translate_ms")} ms"
+suspend fun probeTranslationBackend(s: Settings): String {
+    val start = SystemClock.elapsedRealtime()
+    val data = translationApi(s, "status")
+    val time = (SystemClock.elapsedRealtime() - start).coerceAtLeast(1)
+    if (data.optString("model") != "Index-Translate-2B" || !data.has("ready")) {
+        throw IOException("请升级风语服务至 Index 版")
     }
+    val languages = data.optJSONArray("asr_languages")
+    val count = languages?.length() ?: 0
+    val engine = if (data.optBoolean("ready")) "Index 已连接"
+        else friendlyServerCode(data.optString("error")) + "，可用仅原文"
+    return "$engine · $time ms · $count 种识别语言"
+}
+
+suspend fun previewTranslation(s: Settings): String {
+    val english = s.target != "en"
+    val body = JSONObject().put("source_lang", if (english) "en" else "zh")
+        .put("target_lang", s.target)
+        .put("text", if (english) "The next train arrives at noon." else "下一班火车中午到站。")
+    val result = translationApi(s, "test", body)
+    val translated = result.optString("translated").takeIf { it.isNotBlank() } ?: throw IOException("未收到译文")
+    return "$translated · ${result.optLong("translate_ms")} ms"
 }
 
 @UnstableApi
@@ -248,12 +234,13 @@ class SubtitleClient(transport: OkHttpClient) {
 
     suspend fun connect(url: String, token: String, detected: (Broadcast, String) -> Unit) {
         val backend = backendUrl(url)
-        if (backend == null || token.isBlank()) {
+        if (backend == null || token.isBlank() || token.any { it.code !in 33..126 }) {
             subtitle.value = Subtitle("请配置翻译服务")
             return
         }
         val request = Request.Builder()
-            .url(backend.newBuilder().setQueryParameter("token", token).build())
+            .url(backend)
+            .header("Authorization", "Bearer $token")
             .build()
         var retry = 1000L
         var lastFailureStatus: String? = null
@@ -317,9 +304,8 @@ class SubtitleClient(transport: OkHttpClient) {
                                     .put("epg_title", channel.title.take(256))
                                     .put("source_lang", channel.source)
                                     .put("target_lang", channel.target)
-                                    .put("translation_model", channel.translationModel)
                                     .put("transcribe_only", channel.originalOnly)
-                                    .put("translate_partial", !channel.originalOnly)
+                                    .put("translate_partial", false)
                                 if (!socket.send(command.toString())) return@collectLatest
                                 coroutineScope {
                                     val audio = launch(Dispatchers.Default) { channel.tap.pump(socket, id) }

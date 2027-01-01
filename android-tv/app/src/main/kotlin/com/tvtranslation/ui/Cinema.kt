@@ -634,7 +634,9 @@ fun Caption(
                             animationSpec = tween(200),
                             label = "cueAlpha",
                         )
-                        val tracks = when (s.mode) {
+                        val tracks = if (cue.text.isNotEmpty() && cue.text == cue.translated) {
+                            listOf(cue.text to true)
+                        } else when (s.mode) {
                             0 -> listOf(cue.translated to true, cue.text to false)
                             else -> listOf(cue.text to false, cue.translated to true)
                         }.filter { it.first.isNotEmpty() }

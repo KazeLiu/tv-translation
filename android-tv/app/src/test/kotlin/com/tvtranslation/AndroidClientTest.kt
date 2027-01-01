@@ -108,6 +108,11 @@ class AndroidClientTest {
         assertNotNull(backendUrl("ws://192.168.1.2:18080/ws/translate"))
         assertNotNull(backendUrl("wss://sub.example.com/ws/translate"))
         assertNull(backendUrl("http://192.168.1.2:18080/ws/translate"))
+        assertEquals("/ws/translate", backendUrl("ws://192.168.1.2:18080/")?.encodedPath)
+        assertEquals("/kaze/ws/translate", backendUrl("wss://sub.example.com/kaze/ws/vod")?.encodedPath)
+        assertNull(backendUrl("wss://sub.example.com/ws/translate?token=x"))
+        assertNull(backendUrl("wss://u:p@sub.example.com/ws/translate"))
+        assertEquals("西班牙语", languageLabel("es"))
         assertEquals("日语", languageLabel("ja"))
         assertEquals("简体中文", languageLabel("zh-CN"))
     }

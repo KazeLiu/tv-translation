@@ -461,7 +461,7 @@ fun Quick(tv: Tv, s: Settings) {
                 if (station != null) {
                     item {
                         Chip(
-                            text = "译  实时翻译 · ${if (pref.enabled) "开" else "关"}",
+                            text = "字幕 · ${if (pref.enabled) "开" else "关"}",
                             initial = true,
                             selected = pref.enabled,
                             accentColor = if (pref.enabled) Emerald else Cyan,
@@ -485,17 +485,21 @@ fun Quick(tv: Tv, s: Settings) {
                         }
                     }
                     item {
-                        Chip("目标 · ${languageLabel(s.target)}", onFocus = onActivity) {
+                        Chip("显示 · ${modes[s.mode]}", onFocus = onActivity) {
                             onActivity()
-                            val next = targetKeys[(targetKeys.indexOf(s.target) + 1) % targetKeys.size]
-                            tv.edit { it.copy(target = next) }
-                            tv.toast("目标语言已切换为 ${languageLabel(next)}")
+                            val next = (s.mode + 1) % modes.size
+                            tv.edit { it.copy(mode = next) }
+                            tv.subtitlePreviewTick++
                         }
                     }
-                    item {
-                        Chip("模型 · ${translationModels[s.translationModel]}", onFocus = onActivity) {
-                            onActivity()
-                            tv.edit { it.copy(translationModel = nextTranslationModel(it.translationModel)) }
+                    if (s.mode != 3) {
+                        item {
+                            Chip("目标 · ${languageLabel(s.target)}", onFocus = onActivity) {
+                                onActivity()
+                                val next = targetKeys[(targetKeys.indexOf(s.target) + 1) % targetKeys.size]
+                                tv.edit { it.copy(target = next) }
+                                tv.toast("目标语言已切换为 ${languageLabel(next)}")
+                            }
                         }
                     }
                     item {
@@ -533,14 +537,6 @@ fun Quick(tv: Tv, s: Settings) {
                         val next = (s.aspect + 1) % aspects.size
                         tv.edit { it.copy(aspect = next) }
                         tv.toast("画面比例：${aspects[next]}")
-                    }
-                }
-                item {
-                    Chip("字幕 · ${modes[s.mode]}", onFocus = onActivity) {
-                        onActivity()
-                        val next = (s.mode + 1) % modes.size
-                        tv.edit { it.copy(mode = next) }
-                        tv.subtitlePreviewTick++
                     }
                 }
                 item {
@@ -609,8 +605,8 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
     }
     val scope = rememberCoroutineScope()
     var probeBusy by remember { mutableStateOf(false) }
-    var probeStatus by remember { mutableStateOf("") }
-    var previewStatus by remember(s.ws, s.translationModel, s.token) { mutableStateOf("") }
+    var probeStatus by remember(s.ws, s.token, s.network.globalProxy) { mutableStateOf("") }
+    var previewStatus by remember(s.ws, s.target, s.token) { mutableStateOf("") }
     var previewBusy by remember { mutableStateOf(false) }
     val sourceKeys = remember { sourceLanguages.keys.toList() }
     val targetKeys = remember { targetLanguages.keys.toList() }
@@ -674,45 +670,21 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
                                     )
                                 }
 
-                                tv.station?.let { st ->
-                                    val pref = s.translation[st.key] ?: Translation()
-                                    SettingRow(
-                                        title = "当前频道实时翻译",
-                                        subtitle = "当前频道：${st.name}（开关即时生效，无需重新缓冲）",
-                                        checked = pref.enabled,
-                                    ) {
-                                        toggleChannelTranslation(tv, s, st) { category = 0 }
-                                    }
-                                    val detected = if (pref.source == "auto" && pref.detected.isNotEmpty()) {
-                                        "（已识别：${languageLabel(pref.detected)}）"
-                                    } else ""
-                                    SettingRow(
-                                        title = "当前频道源语言",
-                                        subtitle = "选择节目原始语种，自动模式会采样约 2 秒人声判别$detected",
-                                        value = languageLabel(pref.source),
-                                    ) {
-                                        val next = sourceKeys[(sourceKeys.indexOf(pref.source) + 1) % sourceKeys.size]
-                                        tv.edit {
-                                            it.copy(translation = it.translation + (st.key to pref.copy(source = next, detected = "")))
-                                        }
-                                    }
-                                }
-
                                 SettingRow(
-                                    title = "翻译服务地址 (WebSocket)",
+                                    title = "风语服务地址",
                                     subtitle = s.ws.ifBlank { "未配置，点击直接在设备上输入（或去“手机扫码配置”）" },
                                     value = if (s.ws.isBlank()) "未设置" else "编辑",
                                 ) {
                                     tv.activeInput = InputDialogRequest(
                                         title = "翻译服务地址",
-                                        hint = "填入后端 WebSocket 地址，例如 ws://192.168.1.2:18080/ws/translate",
-                                        placeholder = "ws://192.168.1.2:18080/ws/translate",
+                                        hint = "填写服务根地址或直播地址，修改地址后需重新填写令牌",
+                                        placeholder = "ws://192.168.1.2:18080",
                                         initialValue = s.ws,
                                     ) { value ->
                                         if (value.isNotEmpty() && backendUrl(value) == null) {
                                             "地址需以 ws:// 或 wss:// 开头且格式正确"
                                         } else {
-                                            tv.edit { it.copy(ws = value) }
+                                            tv.edit { if (value == it.ws) it else it.copy(ws = value, token = "") }
                                             tv.toast("已保存翻译服务地址")
                                             null
                                         }
@@ -731,15 +703,17 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
                                         initialValue = s.token,
                                         isSecret = true,
                                     ) { value ->
-                                        tv.edit { it.copy(token = value) }
-                                        tv.toast(if (value.isEmpty()) "已清空访问令牌" else "已保存访问令牌")
-                                        null
+                                        if (value.any { it.code !in 33..126 }) "令牌不能含空格或非 ASCII 字符" else {
+                                            tv.edit { it.copy(token = value) }
+                                            tv.toast(if (value.isEmpty()) "已清空访问令牌" else "已保存访问令牌")
+                                            null
+                                        }
                                     }
                                 }
 
                                 SettingRow(
-                                    title = if (probeBusy) "正在检测翻译服务…" else "测试翻译服务连通性",
-                                    subtitle = probeStatus.ifEmpty { "向后端 /healthz 发起探测，查看延迟与已安装的语言模型" },
+                                    title = if (probeBusy) "正在检测翻译服务…" else "检测风语服务",
+                                    subtitle = probeStatus.ifEmpty { "验证令牌与 Index-Translate-2B 状态" },
                                     value = if (probeBusy) "检测中" else "测试",
                                 ) {
                                     if (probeBusy) return@SettingRow
@@ -751,12 +725,8 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
                                     probeStatus = "正在连接 ${s.ws}…"
                                     scope.launch {
                                         try {
-                                            val health = probeTranslationBackend(s.ws, s.network)
-                                            val langs = health.languages.joinToString(" / ").ifEmpty { "无" }
-                                            val loaded = health.loadedModels.joinToString(" / ").ifEmpty { "按需加载" }
-                                            probeStatus = "连接成功 · ${health.latencyMs}ms · 识别 $langs · 已加载 $loaded" +
-                                                health.translationStatus.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
-                                            tv.toast("服务连通 · ${health.latencyMs}ms")
+                                            probeStatus = probeTranslationBackend(s)
+                                            tv.toast(probeStatus)
                                         } catch (e: IOException) {
                                             probeStatus = "连接失败：${e.message ?: "无法到达服务端"}"
                                             tv.toast(probeStatus)
@@ -766,47 +736,65 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
                                     }
                                 }
 
-                                SettingRow(
-                                    title = "默认目标语言",
-                                    subtitle = "译文输出语言（仅原文听写模式不请求翻译）",
-                                    value = languageLabel(s.target),
-                                ) {
-                                    val next = targetKeys[(targetKeys.indexOf(s.target) + 1) % targetKeys.size]
-                                    tv.edit { it.copy(target = next) }
-                                }
-
-                                SettingRow(
-                                    title = "翻译模型",
-                                    subtitle = "自动模式优先使用英译中专项包。选定模型需已在服务器下载",
-                                    value = translationModels[s.translationModel] ?: "自动",
-                                ) {
-                                    tv.edit { it.copy(translationModel = nextTranslationModel(it.translationModel)) }
-                                }
-
-                                SettingRow(
-                                    title = "加载并试译英语",
-                                    subtitle = previewStatus.ifEmpty { "The next train arrives at noon." },
-                                    value = if (previewBusy) "加载中" else "试译",
-                                ) {
-                                    if (previewBusy) return@SettingRow
-                                    previewBusy = true
-                                    scope.launch {
-                                        try {
-                                            previewStatus = previewEnglish(s)
-                                        } catch (e: IOException) {
-                                            previewStatus = e.message ?: "试译失败"
-                                        } finally {
-                                            previewBusy = false
+                                tv.station?.let { st ->
+                                    val pref = s.translation[st.key] ?: Translation()
+                                    SettingRow(
+                                        title = "当前频道字幕",
+                                        subtitle = "${st.name}",
+                                        checked = pref.enabled,
+                                    ) {
+                                        toggleChannelTranslation(tv, s, st) { category = 0 }
+                                    }
+                                    val detected = if (pref.source == "auto" && pref.detected.isNotEmpty()) {
+                                        "（已识别：${languageLabel(pref.detected)}）"
+                                    } else ""
+                                    SettingRow(
+                                        title = "原声语言",
+                                        subtitle = "按频道记忆，自动检测约需 2 秒人声$detected",
+                                        value = languageLabel(pref.source),
+                                    ) {
+                                        val next = sourceKeys[(sourceKeys.indexOf(pref.source) + 1) % sourceKeys.size]
+                                        tv.edit {
+                                            it.copy(translation = it.translation + (st.key to pref.copy(source = next, detected = "")))
                                         }
                                     }
                                 }
 
                                 SettingRow(
-                                    title = "双语显示顺序",
-                                    subtitle = "中文节目推荐选“仅原文”，外语节目推荐“上译下原”",
+                                    title = "字幕内容",
+                                    subtitle = "仅原文只听写，不调用翻译服务",
                                     value = modes[s.mode],
                                 ) {
                                     tv.edit { it.copy(mode = (it.mode + 1) % modes.size) }
+                                }
+
+                                if (s.mode != 3) {
+                                    SettingRow(
+                                        title = "翻译成",
+                                        subtitle = "所有直播频道共用",
+                                        value = languageLabel(s.target),
+                                    ) {
+                                        val next = targetKeys[(targetKeys.indexOf(s.target) + 1) % targetKeys.size]
+                                        tv.edit { it.copy(target = next) }
+                                    }
+
+                                    SettingRow(
+                                        title = "试译 · ${languageLabel(s.target)}",
+                                        subtitle = previewStatus.ifEmpty { if (s.target == "en") "下一班火车中午到站。" else "The next train arrives at noon." },
+                                        value = if (previewBusy) "加载中" else "试译",
+                                    ) {
+                                        if (previewBusy) return@SettingRow
+                                        previewBusy = true
+                                        scope.launch {
+                                            try {
+                                                previewStatus = previewTranslation(s)
+                                            } catch (e: IOException) {
+                                                previewStatus = e.message ?: "试译失败"
+                                            } finally {
+                                                previewBusy = false
+                                            }
+                                        }
+                                    }
                                 }
 
                                 SettingRow(
