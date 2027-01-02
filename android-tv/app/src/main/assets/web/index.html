@@ -1,208 +1,1769 @@
 <!doctype html>
 <html lang="zh-CN">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>视译直播 · 电视配置与遥控</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>视译直播 · 控制台</title>
 <style>
-:root{color-scheme:light dark;--bg:#f1f5f9;--panel:white;--ink:#131822;--muted:#536478;--edge:#d9e3ee;--accent:#036997;--ok:#10b981}
-@media(prefers-color-scheme:dark){:root{--bg:#080c14;--panel:#101724;--ink:#f8fafc;--muted:#94a3b8;--edge:#243145;--accent:#38bdf8;--ok:#34d399}}
-*{box-sizing:border-box}
-body{margin:auto;padding:24px 16px 112px;max-width:680px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui}
-h1{font-size:24px;margin:0}h2{margin:0;font-size:17px}b,small{color:var(--accent)}
-section,footer{margin-top:16px;border-radius:16px;padding:18px;background:var(--panel);border:1px solid var(--edge)}
-label{display:block;font-size:14px;color:var(--muted);margin-top:12px}
-input,select,button{display:block;width:100%;margin-top:6px;font:inherit;font-size:15px;padding:10px 12px;border:1px solid var(--edge);border-radius:10px;background:var(--bg);color:var(--ink)}
-button{cursor:pointer;color:var(--accent);font-weight:600;margin-top:12px}
-.primary{background:#38bdf8;color:#061627;border:0}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.grid>*{min-width:0}
-.grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.grid3 button{margin-top:0;padding:10px 6px;font-size:14px}
-.now{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px;border-radius:12px;background:var(--bg);border:1px solid var(--edge);margin:10px 0 12px}
-.now strong{display:block;font-size:16px}.now span{font-size:13px;color:var(--muted)}
-.pill{font-size:12px;padding:2px 8px;border-radius:999px;border:1px solid var(--accent);color:var(--accent);white-space:nowrap}
-[hidden]{display:none!important}.actions button{white-space:nowrap;padding-inline:4px}button:disabled{opacity:.6}
-footer{position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:min(648px,100%);padding:12px 16px;border-radius:16px 16px 0 0}
-footer button{margin:0}output{display:block;font-size:14px;overflow-wrap:anywhere}output:not(:empty){padding:6px 0}
+:root {
+  color-scheme: dark;
+  --bg: #080c14;
+  --bg-soft: #0d1320;
+  --panel: rgba(16, 23, 36, 0.92);
+  --panel-solid: #101724;
+  --card: #151f31;
+  --card-hover: #1b2840;
+  --ink: #f8fafc;
+  --sub: #cbd5e1;
+  --muted: #8ca0b8;
+  --edge: rgba(255, 255, 255, 0.10);
+  --edge-strong: rgba(255, 255, 255, 0.18);
+  --accent: #38bdf8;
+  --accent-soft: rgba(56, 189, 248, 0.15);
+  --ok: #34d399;
+  --ok-soft: rgba(52, 211, 153, 0.15);
+  --warn: #fbbf24;
+  --warn-soft: rgba(251, 191, 36, 0.15);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.15);
+  --violet: #a78bfa;
+  --violet-soft: rgba(167, 139, 250, 0.15);
+  --radius: 16px;
+  --radius-sm: 11px;
+  --shadow: 0 12px 36px rgba(0, 0, 0, 0.35);
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f1f5f9;
+  --bg-soft: #e2e8f0;
+  --panel: rgba(255, 255, 255, 0.95);
+  --panel-solid: #ffffff;
+  --card: #f8fafc;
+  --card-hover: #eef4fb;
+  --ink: #0f172a;
+  --sub: #334155;
+  --muted: #64748b;
+  --edge: rgba(15, 23, 42, 0.10);
+  --edge-strong: rgba(15, 23, 42, 0.18);
+  --accent: #0284c7;
+  --accent-soft: rgba(2, 132, 199, 0.12);
+  --ok: #059669;
+  --ok-soft: rgba(5, 150, 105, 0.12);
+  --warn: #d97706;
+  --warn-soft: rgba(217, 119, 6, 0.12);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.12);
+  --violet: #7c3aed;
+  --violet-soft: rgba(124, 58, 237, 0.12);
+  --shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; padding: 0; min-height: 100%; overflow-x: hidden; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+body { font-variant-numeric: tabular-nums; }
+[hidden] { display: none !important; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; border: 1px solid var(--edge); background: var(--card); color: var(--ink); border-radius: var(--radius-sm); padding: 9px 14px; font-weight: 550; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: background .15s, border-color .15s, transform .1s, opacity .15s; }
+button:hover { background: var(--card-hover); border-color: var(--edge-strong); }
+button:active { transform: scale(0.98); }
+button:disabled { opacity: .52; cursor: not-allowed; transform: none; }
+button.primary { background: var(--accent); color: #041320; border-color: transparent; font-weight: 650; }
+button.primary:hover { filter: brightness(1.08); background: var(--accent); }
+button.ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(52,211,153,0.35); }
+button.warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(251,191,36,0.35); }
+button.danger { background: var(--danger-soft); color: var(--danger); border-color: rgba(248,113,113,0.35); }
+button.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+button.ghost:hover { background: var(--card); color: var(--ink); }
+button.sm { padding: 6px 10px; font-size: 13px; border-radius: 9px; }
+button.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(56,189,248,0.45); }
+
+input[type="text"], input[type="url"], input[type="password"], input[type="number"], select {
+  width: 100%; background: var(--bg); color: var(--ink); border: 1px solid var(--edge); border-radius: var(--radius-sm);
+  padding: 10px 12px; font-size: 14px; outline: none; transition: border-color .15s, box-shadow .15s;
+}
+input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > span { font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+.field > span b { color: var(--accent); font-weight: 600; }
+.hint { font-size: 12px; color: var(--muted); line-height: 1.45; }
+
+/* Toggle switch */
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--card); border: 1px solid var(--edge); }
+.switch-row .meta strong { display: block; font-size: 14px; font-weight: 600; }
+.switch-row .meta small { display: block; font-size: 12px; color: var(--muted); }
+.switch { position: relative; width: 44px; height: 24px; flex: 0 0 auto; }
+.switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.switch i { position: absolute; inset: 0; border-radius: 999px; background: var(--edge-strong); transition: background .18s; cursor: pointer; }
+.switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .18s; }
+.switch input:checked + i { background: var(--accent); }
+.switch input:checked + i::after { transform: translateX(20px); background: #041320; }
+
+/* Badges & pills */
+.pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--edge); background: var(--card); color: var(--sub); white-space: nowrap; }
+.pill.cyan { color: var(--accent); background: var(--accent-soft); border-color: rgba(56,189,248,0.35); }
+.pill.ok { color: var(--ok); background: var(--ok-soft); border-color: rgba(52,211,153,0.35); }
+.pill.warn { color: var(--warn); background: var(--warn-soft); border-color: rgba(251,191,36,0.35); }
+.pill.danger { color: var(--danger); background: var(--danger-soft); border-color: rgba(248,113,113,0.35); }
+.pill.violet { color: var(--violet); background: var(--violet-soft); border-color: rgba(167,139,250,0.35); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); display: inline-block; flex: 0 0 auto; }
+.dot.pulse { animation: pulse 2s infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+
+/* Pairing Screen */
+#pairScreen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; background: radial-gradient(circle at 50% 0%, rgba(56,189,248,0.14), transparent 55%), var(--bg); }
+.pair-card { width: min(420px, 100%); background: var(--panel); border: 1px solid var(--edge); border-radius: 22px; padding: 28px 24px; box-shadow: var(--shadow); display: flex; flex-direction: column; gap: 16px; }
+.brand-row { display: flex; align-items: center; gap: 12px; }
+.brand-logo { width: 44px; height: 44px; border-radius: 13px; background: linear-gradient(135deg, #0ea5e9, #2563eb); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 18px; flex: 0 0 auto; box-shadow: 0 6px 20px rgba(14,165,233,0.35); }
+.pair-card h1 { margin: 0; font-size: 21px; }
+.pair-card p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.pin-input { font-size: 24px !important; letter-spacing: 6px; text-align: center; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 700; padding: 14px !important; }
+.err-box { font-size: 13px; color: var(--danger); min-height: 18px; }
+
+/* App Shell */
+#appShell { min-height: 100vh; display: flex; }
+.sidebar { width: 248px; flex: 0 0 248px; background: var(--panel-solid); border-right: 1px solid var(--edge); padding: 18px 14px; display: flex; flex-direction: column; gap: 14px; position: sticky; top: 0; height: 100vh; }
+.side-mini { padding: 10px 12px; border-radius: 13px; background: var(--card); border: 1px solid var(--edge); display: flex; flex-direction: column; gap: 4px; }
+.side-mini .row { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
+.side-mini small { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-list { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.nav-btn { width: 100%; justify-content: flex-start; padding: 10px 12px; border-radius: 12px; background: transparent; border-color: transparent; color: var(--sub); font-size: 14px; font-weight: 550; }
+.nav-btn:hover { background: var(--card); color: var(--ink); }
+.nav-btn.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(56,189,248,0.28); font-weight: 650; }
+.nav-btn svg { width: 18px; height: 18px; flex: 0 0 auto; }
+.side-foot { display: flex; gap: 6px; padding-top: 8px; border-top: 1px solid var(--edge); }
+.side-foot button { flex: 1; font-size: 12px; padding: 7px 8px; }
+
+.main-area { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mobile-top { display: none; align-items: center; justify-content: space-between; padding: 12px 16px; background: var(--panel); backdrop-filter: blur(12px); border-bottom: 1px solid var(--edge); position: sticky; top: 0; z-index: 20; }
+.workspace { max-width: 1120px; width: 100%; margin: 0 auto; padding: 22px 22px 110px; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.tab-pane { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.page-head h2 { margin: 0; font-size: 22px; font-weight: 700; }
+.page-head p { margin: 3px 0 0; font-size: 13px; color: var(--muted); }
+
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.grid-auto { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
+
+.card { background: var(--panel); border: 1px solid var(--edge); border-radius: var(--radius); padding: 18px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.card-head h3 { margin: 0; font-size: 16px; font-weight: 650; display: flex; align-items: center; gap: 8px; }
+
+/* Now Playing Hero */
+.hero { background: linear-gradient(135deg, rgba(14, 165, 233, 0.14), rgba(16, 23, 36, 0.96) 55%); border: 1px solid rgba(56,189,248,0.28); }
+[data-theme="light"] .hero { background: linear-gradient(135deg, rgba(2, 132, 199, 0.08), #ffffff 60%); }
+.hero-top { display: flex; align-items: center; gap: 14px; }
+.ch-logo { width: 52px; height: 52px; border-radius: 14px; background: linear-gradient(135deg, #144b73, #1e293b); border: 1px solid var(--edge); display: grid; place-items: center; overflow: hidden; flex: 0 0 auto; font-weight: 700; color: var(--accent); font-size: 15px; }
+.ch-logo img { width: 100%; height: 100%; object-fit: contain; padding: 3px; }
+.ch-logo.sm { width: 40px; height: 40px; border-radius: 11px; font-size: 13px; }
+.hero-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.hero-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.hero-title strong { font-size: 20px; font-weight: 700; }
+.hero-badges { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+.prog-wrap { display: flex; flex-direction: column; gap: 6px; padding: 11px 13px; border-radius: 12px; background: rgba(0,0,0,0.22); border: 1px solid var(--edge); }
+[data-theme="light"] .prog-wrap { background: var(--card); }
+.prog-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; flex-wrap: wrap; }
+.bar { height: 5px; border-radius: 999px; background: var(--edge-strong); overflow: hidden; }
+.bar > i { display: block; height: 100%; background: linear-gradient(90deg, #0284c7, var(--accent)); border-radius: 999px; transition: width .4s ease; }
+.bar.gold > i { background: linear-gradient(90deg, var(--warn), var(--accent)); }
+
+.sub-mirror { padding: 10px 14px; border-radius: 12px; background: rgba(0,0,0,0.34); border: 1px solid rgba(52,211,153,0.28); display: flex; flex-direction: column; gap: 4px; }
+[data-theme="light"] .sub-mirror { background: #0f172a; color: #f8fafc; }
+.sub-mirror .st { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--ok); }
+.sub-mirror .zh { font-size: 15px; font-weight: 600; color: #f8fafc; }
+.sub-mirror .orig { font-size: 13px; color: #cbd5e1; }
+
+/* Route List */
+.route-list { display: flex; flex-direction: column; gap: 7px; max-height: 270px; overflow-y: auto; padding-right: 2px; }
+.route-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 11px; background: var(--card); border: 1px solid var(--edge); cursor: pointer; transition: border-color .15s, background .15s; text-align: left; width: 100%; }
+.route-item:hover { border-color: var(--edge-strong); background: var(--card-hover); }
+.route-item.active { border-color: var(--accent); background: var(--accent-soft); }
+.route-item .info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.route-item .info .top { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.route-item .info .sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Channels Tab */
+.search-bar { display: flex; gap: 8px; flex-wrap: wrap; }
+.search-bar input { flex: 1; min-width: 200px; }
+.chip-row { display: flex; gap: 7px; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: thin; }
+.chip-row button { flex: 0 0 auto; border-radius: 999px; padding: 6px 13px; font-size: 13px; }
+.ch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ch-card { display: flex; align-items: center; gap: 11px; padding: 11px 12px; border-radius: 13px; background: var(--panel); border: 1px solid var(--edge); transition: border-color .15s, background .15s; }
+.ch-card:hover { border-color: var(--edge-strong); background: var(--card-hover); }
+.ch-card.playing { border-color: var(--accent); background: linear-gradient(135deg, var(--accent-soft), var(--panel)); }
+.ch-card-main { flex: 1; min-width: 0; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+.ch-card-name { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+.ch-card-name .num { font-size: 11px; color: var(--accent); font-weight: 700; }
+.ch-card-name .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-card-prog { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-card-actions { display: flex; gap: 5px; flex: 0 0 auto; }
+
+/* Subtitle Preview Stage */
+.tv-stage { position: relative; aspect-ratio: 16 / 9; max-height: 290px; width: 100%; border-radius: 14px; overflow: hidden; border: 1px solid var(--edge-strong); background:
+  radial-gradient(circle at 22% 28%, rgba(56,189,248,0.22), transparent 45%),
+  radial-gradient(circle at 78% 65%, rgba(167,139,250,0.22), transparent 50%),
+  linear-gradient(160deg, #0b1629, #152238 55%, #090e18); }
+.tv-stage-tag { position: absolute; top: 10px; left: 12px; font-size: 11px; color: rgba(255,255,255,0.7); background: rgba(0,0,0,0.45); padding: 2px 8px; border-radius: 999px; }
+.tv-stage-ticker { position: absolute; left: 0; right: 0; bottom: 0; height: 26px; background: rgba(185,28,28,0.85); color: rgba(255,255,255,0.92); font-size: 11px; display: flex; align-items: center; padding: 0 12px; letter-spacing: .3px; }
+.tv-sub-pos { position: absolute; left: 6%; right: 6%; display: flex; justify-content: center; pointer-events: none; transition: top .15s, bottom .15s; }
+.tv-sub-box { border-radius: 10px; padding: 6px 14px; text-align: center; max-width: 100%; transition: background .15s; }
+.tv-sub-main { font-weight: 700; color: #f8fafc; line-height: 1.3; }
+.tv-sub-sec { color: #cbd5e1; line-height: 1.35; margin-top: 2px; }
+
+/* History chips */
+.hist-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.hist-item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: var(--card); border: 1px solid var(--edge); font-size: 12px; }
+.hist-item .url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); cursor: pointer; }
+.hist-item .url:hover { color: var(--accent); }
+
+/* Dropzone & Logs */
+.dropzone { border: 2px dashed var(--edge-strong); border-radius: 14px; padding: 24px 16px; text-align: center; background: var(--card); cursor: pointer; transition: border-color .15s, background .15s; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.dropzone.drag { border-color: var(--accent); background: var(--accent-soft); }
+.log-box { background: #060910; color: #cbd5e1; border: 1px solid var(--edge); border-radius: 12px; padding: 12px 14px; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; max-height: 360px; overflow-y: auto; white-space: pre-wrap; word-break: break-all; }
+
+/* Modal (EPG 7-Day Catchup) */
+.modal-mask { position: fixed; inset: 0; background: rgba(4, 7, 14, 0.72); backdrop-filter: blur(6px); z-index: 60; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.modal { width: min(680px, 100%); max-height: 86vh; background: var(--panel-solid); border: 1px solid var(--edge-strong); border-radius: 20px; box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; }
+.modal-head { padding: 16px 18px; border-bottom: 1px solid var(--edge); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.modal-body { padding: 14px 18px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; flex: 1; }
+.epg-list { display: flex; flex-direction: column; gap: 7px; }
+.epg-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 11px; background: var(--card); border: 1px solid var(--edge); }
+.epg-row.live { border-color: var(--ok); background: var(--ok-soft); }
+.epg-row.clickable { cursor: pointer; }
+.epg-row.clickable:hover { border-color: var(--accent); background: var(--card-hover); }
+.epg-row .t { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.epg-row .name { flex: 1; font-size: 14px; font-weight: 550; }
+
+/* Save Bar & Toasts */
+.save-bar { position: fixed; bottom: 18px; left: calc(248px + (100% - 248px) / 2); transform: translateX(-50%); width: min(560px, calc(100% - 280px)); background: var(--panel-solid); border: 1px solid rgba(56,189,248,0.45); box-shadow: var(--shadow); border-radius: 16px; padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; z-index: 40; }
+.toasts { position: fixed; top: 16px; right: 16px; z-index: 80; display: flex; flex-direction: column; gap: 8px; max-width: min(360px, calc(100vw - 32px)); pointer-events: none; }
+.toast { background: var(--panel-solid); border: 1px solid rgba(56,189,248,0.45); color: var(--ink); padding: 10px 14px; border-radius: 12px; box-shadow: var(--shadow); font-size: 13px; font-weight: 550; display: flex; align-items: center; gap: 8px; animation: fadeUp .18s ease; }
+.toast.err { border-color: rgba(248,113,113,0.55); color: var(--danger); }
+@keyframes fadeUp { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+
+/* Mobile Bottom Nav */
+.mobile-nav { display: none; position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel-solid); border-top: 1px solid var(--edge); padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); z-index: 35; grid-template-columns: repeat(5, 1fr); gap: 2px; }
+.mobile-nav button { flex-direction: column; gap: 2px; padding: 6px 2px; font-size: 11px; border: 0; background: transparent; color: var(--muted); border-radius: 10px; }
+.mobile-nav button.active { color: var(--accent); background: var(--accent-soft); }
+.mobile-nav button svg { width: 20px; height: 20px; }
+
+@media (max-width: 860px) {
+  .sidebar { display: none; }
+  .mobile-top { display: flex; }
+  .mobile-nav { display: grid; }
+  .workspace { padding: 14px 12px 132px; }
+  .card { padding: 14px; gap: 12px; }
+  .grid-2, .ch-grid { grid-template-columns: 1fr; }
+  .grid-3 { gap: 7px; }
+  .grid-3 button { padding: 9px 4px; font-size: 12.5px; gap: 3px; white-space: nowrap; }
+  .hero-title strong { font-size: 17px; }
+  .save-bar { left: 50%; bottom: calc(68px + env(safe-area-inset-bottom)); width: calc(100% - 24px); }
+  .toasts { top: 64px; right: 12px; left: 12px; max-width: none; }
+}
 </style>
-<header><small>TV TRANSLATION</small><h1>视译直播 <b>·</b> 电视配置与遥控</h1></header>
-<section id="pair">
-<h2>连接电视</h2>
-<label>电视上的 8 位配对码<input id="pin" inputmode="numeric" maxlength="8" autocomplete="off"></label>
-<button id="connect" class="primary">连接</button><output id="error"></output>
-</section>
-<form hidden>
-<section>
-<h2>正在播放与快捷遥控</h2>
-<div class="now">
-<div><strong id="nowTitle">未播放频道</strong><span id="nowSub">等待电视加载频道…</span></div>
-<span class="pill" id="nowBadge">--</span>
+</head>
+<body>
+<div class="toasts" id="toasts"></div>
+
+<!-- Pairing Screen -->
+<div id="pairScreen">
+  <div class="pair-card">
+    <div class="brand-row">
+      <div class="brand-logo">视译</div>
+      <div>
+        <h1>视译直播 · 电视控制台</h1>
+        <p>局域网选台、7 天回看、实时字幕与系统管理</p>
+      </div>
+    </div>
+    <label class="field">
+      <span>电视显示的 8 位配对码</span>
+      <input id="pinInput" class="pin-input" type="text" inputmode="numeric" maxlength="8" placeholder="00000000" autocomplete="off">
+    </label>
+    <button id="connectBtn" class="primary" style="width:100%;padding:12px">连接电视</button>
+    <div id="pairErr" class="err-box" role="alert"></div>
+    <div class="hint">提示：使用手机扫描电视「手机扫码配置」二维码可自动填入配对码，连接后刷新页面也会自动保持会话。</div>
+  </div>
 </div>
-<div class="grid3">
-<button type="button" data-cmd="prev">上一台</button>
-<button type="button" data-cmd="next">下一台</button>
-<button type="button" data-cmd="route">切换线路</button>
-<button type="button" data-cmd="subtitle">开关字幕</button>
-<button type="button" data-cmd="mute">静音切换</button>
-<button type="button" data-cmd="refresh">刷新播放</button>
+
+<!-- Main Console Shell -->
+<div id="appShell" hidden>
+  <aside class="sidebar">
+    <div class="brand-row">
+      <div class="brand-logo" style="width:38px;height:38px;font-size:15px">视译</div>
+      <div style="min-width:0">
+        <div style="font-weight:700;font-size:16px">视译直播</div>
+        <div id="sideDev" style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">已连接电视</div>
+      </div>
+    </div>
+    <div class="side-mini">
+      <div class="row"><i class="dot pulse"></i><span id="sideNowName" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">等待同步…</span></div>
+      <small id="sideNowSub">--</small>
+    </div>
+    <nav class="nav-list" id="sideNav">
+      <button type="button" class="nav-btn active" data-tab="remote">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><circle cx="12" cy="9" r="2.5"/><path d="M9 15h.01M15 15h.01M9 18h6"/></svg>
+        遥控与播放
+      </button>
+      <button type="button" class="nav-btn" data-tab="channels">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
+        频道与回看
+      </button>
+      <button type="button" class="nav-btn" data-tab="subtitles">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 12h4m4 0h4M6 16h8m4 0h0"/></svg>
+        翻译与字幕
+      </button>
+      <button type="button" class="nav-btn" data-tab="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+        订阅与设置
+      </button>
+      <button type="button" class="nav-btn" data-tab="system">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        推包与日志
+      </button>
+    </nav>
+    <div class="side-foot">
+      <button type="button" id="themeBtn" title="切换深浅色主题">切换主题</button>
+      <button type="button" id="logoutBtn" class="ghost">断开</button>
+    </div>
+  </aside>
+
+  <div class="main-area">
+    <header class="mobile-top">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0">
+        <div class="brand-logo" style="width:30px;height:30px;font-size:12px;border-radius:9px">视译</div>
+        <div style="min-width:0">
+          <div id="mobNowName" style="font-size:14px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">视译直播</div>
+          <div id="mobNowSub" style="font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">已连接</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button type="button" id="mobThemeBtn" class="sm">主题</button>
+        <button type="button" id="mobLogoutBtn" class="sm ghost">断开</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- TAB 1: REMOTE & NOW PLAYING -->
+      <section class="tab-pane" data-pane="remote">
+        <div class="page-head">
+          <div>
+            <h2>遥控与正在播放</h2>
+            <p>实时掌控电视画面、线路测速、回看进度与字幕状态</p>
+          </div>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="sm" id="openCurrentEpgBtn">查看本台 7 天节目单</button>
+            <button type="button" class="sm" id="manualRefreshStatusBtn">刷新状态</button>
+          </div>
+        </div>
+
+        <div class="card hero">
+          <div class="hero-top">
+            <div class="ch-logo" id="heroLogo">TV</div>
+            <div class="hero-meta">
+              <div class="hero-title">
+                <span class="pill cyan" id="heroNum">--</span>
+                <strong id="heroName">等待电视播放…</strong>
+                <button type="button" class="sm" id="heroFavBtn">☆ 收藏</button>
+              </div>
+              <div class="hero-badges" id="heroBadges"></div>
+            </div>
+          </div>
+
+          <div id="heroProgWrap" class="prog-wrap" hidden>
+            <div class="prog-row">
+              <strong id="heroProgTitle">--</strong>
+              <span id="heroProgTime" class="hint">--</span>
+            </div>
+            <div class="bar" id="heroProgBar"><i style="width:0%"></i></div>
+            <div id="heroNextRow" class="hint" hidden></div>
+          </div>
+
+          <!-- Catchup Replay Controls -->
+          <div id="catchupCtrl" class="prog-wrap" style="border-color:rgba(251,191,36,0.4)" hidden>
+            <div class="prog-row">
+              <span class="pill warn">回看进度控制</span>
+              <span id="catchupTimeText" style="font-size:12px;color:var(--sub)">00:00 / 00:00</span>
+            </div>
+            <div class="bar gold"><i id="catchupBarFill" style="width:0%"></i></div>
+            <div style="display:flex;gap:7px;flex-wrap:wrap;margin-top:4px">
+              <button type="button" class="sm" data-seek="-30000">-30秒</button>
+              <button type="button" class="sm" data-seek="-15000">-15秒</button>
+              <button type="button" class="sm active" id="catchupPlayBtn" data-cmd="play_pause">暂停 / 继续</button>
+              <button type="button" class="sm" data-seek="15000">+15秒</button>
+              <button type="button" class="sm" data-seek="30000">+30秒</button>
+              <select id="speedSelect" style="width:auto;padding:5px 10px;font-size:13px">
+                <option value="0.75">0.75x</option>
+                <option value="1" selected>1.0x</option>
+                <option value="1.25">1.25x</option>
+                <option value="1.5">1.5x</option>
+                <option value="2">2.0x</option>
+              </select>
+              <button type="button" class="sm ok" data-cmd="live" style="margin-left:auto">● 返回直播</button>
+            </div>
+          </div>
+
+          <!-- Live Subtitle Mirror -->
+          <div id="subMirror" class="sub-mirror" hidden>
+            <div class="st">
+              <span id="subMirrorStatus">实时字幕已开启</span>
+              <span id="subMirrorMetrics"></span>
+            </div>
+            <div id="subMirrorZh" class="zh">等待语音识别…</div>
+            <div id="subMirrorOrig" class="orig"></div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <!-- Tactile Remote Control -->
+          <div class="card">
+            <div class="card-head">
+              <h3>快捷遥控器</h3>
+              <span class="hint">即时生效</span>
+            </div>
+            <div class="grid-3">
+              <button type="button" data-cmd="prev">▲ 上一台</button>
+              <button type="button" id="playPauseBtn" data-cmd="play_pause">⏯ 暂停/播放</button>
+              <button type="button" data-cmd="next">▼ 下一台</button>
+              <button type="button" data-cmd="route_prev">◄ 上一线路</button>
+              <button type="button" id="prevChBtn" data-cmd="previous_channel">↩ 上一频道</button>
+              <button type="button" data-cmd="route">► 下一线路</button>
+              <button type="button" id="subToggleBtn" data-cmd="subtitle">💬 字幕开关</button>
+              <button type="button" id="muteToggleBtn" data-cmd="mute">🔇 静音切换</button>
+              <button type="button" data-cmd="refresh">🔄 刷新播放</button>
+            </div>
+            <div style="border-top:1px solid var(--edge);padding-top:12px;display:flex;flex-direction:column;gap:8px">
+              <span class="hint">遥控电视界面浮层</span>
+              <div style="display:flex;gap:7px;flex-wrap:wrap">
+                <button type="button" class="sm" data-panel="channels">选台抽屉</button>
+                <button type="button" class="sm" data-panel="epg">节目单</button>
+                <button type="button" class="sm" data-panel="quick">快捷菜单</button>
+                <button type="button" class="sm" data-panel="settings">系统设置</button>
+                <button type="button" class="sm ghost" data-panel="none">关闭浮层</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Instant Stream Controls -->
+          <div class="card">
+            <div class="card-head">
+              <h3>画面、内核与定时</h3>
+              <span class="pill violet" id="sleepPill" hidden>定时 --</span>
+            </div>
+            <div class="field">
+              <span>画面比例</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap" id="aspectPills">
+                <button type="button" class="sm" data-aspect="0">原始</button>
+                <button type="button" class="sm" data-aspect="1">16:9</button>
+                <button type="button" class="sm" data-aspect="2">4:3</button>
+                <button type="button" class="sm" data-aspect="3">拉伸</button>
+                <button type="button" class="sm" data-aspect="4">裁剪铺满</button>
+              </div>
+            </div>
+            <div class="grid-2">
+              <label class="field">
+                <span>本频道播放内核</span>
+                <select id="channelEngineSel"></select>
+              </label>
+              <label class="field">
+                <span>本频道原声语言</span>
+                <select id="channelSourceLangSel"></select>
+              </label>
+            </div>
+            <label class="field" id="audioTrackField" hidden>
+              <span>切换多音轨</span>
+              <select id="audioTrackSel"></select>
+            </label>
+            <div class="field">
+              <span>定时关闭应用（分钟）</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap" id="sleepPills">
+                <button type="button" class="sm" data-sleep="0">关闭</button>
+                <button type="button" class="sm" data-sleep="15">15</button>
+                <button type="button" class="sm" data-sleep="30">30</button>
+                <button type="button" class="sm" data-sleep="45">45</button>
+                <button type="button" class="sm" data-sleep="60">60</button>
+                <button type="button" class="sm" data-sleep="90">90</button>
+                <button type="button" class="sm" data-sleep="120">120</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Current Channel Routes & Speed Test -->
+        <div class="card">
+          <div class="card-head">
+            <h3>当前频道线路 <span class="pill" id="routeCountPill">0 条</span></h3>
+            <button type="button" class="sm ok" id="probeRoutesBtn">⚡ 一键并发测速</button>
+          </div>
+          <div id="routeList" class="route-list">
+            <div class="hint">等待电视加载频道线路…</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: CHANNELS & 7-DAY EPG -->
+      <section class="tab-pane" data-pane="channels" hidden>
+        <div class="page-head">
+          <div>
+            <h2>频道浏览与 7 天回看</h2>
+            <p id="chSummary">支持在手机/电脑上秒搜全部频道，一键推送到电视播放或点播历史回看</p>
+          </div>
+          <button type="button" class="sm" id="reloadChannelsBtn">刷新列表</button>
+        </div>
+
+        <div class="card" style="gap:10px">
+          <div class="search-bar">
+            <input type="text" id="chSearchInput" placeholder="搜索频道名称、分组、频道号，或输入“回看”“广播”…">
+            <button type="button" id="chSearchClear" hidden>清空</button>
+          </div>
+          <div class="chip-row" id="quickFilterRow">
+            <button type="button" data-q="CCTV">CCTV</button>
+            <button type="button" data-q="卫视">卫视</button>
+            <button type="button" data-q="体育">体育</button>
+            <button type="button" data-q="影视">影视</button>
+            <button type="button" data-q="凤凰">凤凰</button>
+            <button type="button" data-q="国际">国际</button>
+            <button type="button" data-q="回看">可回看</button>
+            <button type="button" data-q="广播">电台广播</button>
+          </div>
+          <div class="chip-row" id="groupRow"></div>
+        </div>
+
+        <div id="chGrid" class="ch-grid"></div>
+        <div style="text-align:center">
+          <button type="button" id="loadMoreChBtn" hidden>加载更多频道</button>
+        </div>
+      </section>
+
+      <!-- Form wraps settings tabs 3, 4, 5 -->
+      <form id="settingsForm" style="display:contents">
+        <!-- TAB 3: TRANSLATION & SUBTITLES -->
+        <section class="tab-pane" data-pane="subtitles" hidden>
+          <div class="page-head">
+            <div>
+              <h2>风语翻译与字幕工作室</h2>
+              <p>拖动滑块即时预览大屏字幕效果，支持中转听译与服务在线检测</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>电视大屏实时效果预览</h3>
+              <span class="pill cyan" id="previewBadge">底部对齐 · 距底 25%</span>
+            </div>
+            <div class="tv-stage">
+              <div class="tv-stage-tag">LIVE 16:9 PREVIEW</div>
+              <div class="tv-sub-pos" id="tvSubPos">
+                <div class="tv-sub-box" id="tvSubBox">
+                  <div class="tv-sub-main" id="tvSubMain">晚上好，欢迎收看实时双语直播。</div>
+                  <div class="tv-sub-sec" id="tvSubSec">Good evening, welcome to the live bilingual broadcast.</div>
+                </div>
+              </div>
+              <div class="tv-stage-ticker">BREAKING NEWS · 底部新闻滚动栏位置参考，建议保留适当底边距以避免遮挡</div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h3>风语服务连接</h3>
+                <span class="pill" id="wsTokenPill">令牌未设置</span>
+              </div>
+              <label class="field">
+                <span>服务根地址 (WebSocket)</span>
+                <input name="ws" type="url" placeholder="ws://192.168.1.2:18080" autocomplete="off">
+              </label>
+              <label class="field">
+                <span>访问令牌 (AUTH_TOKEN)</span>
+                <input name="token" type="password" autocomplete="new-password" placeholder="输入 AUTH_TOKEN">
+              </label>
+              <div class="grid-2">
+                <label class="field">
+                  <span>字幕内容模式</span>
+                  <select name="mode">
+                    <option value="0">上译下原</option>
+                    <option value="1">上原下译</option>
+                    <option value="2">仅译文</option>
+                    <option value="3">仅原文（仅听写）</option>
+                  </select>
+                </label>
+                <label class="field" id="targetField">
+                  <span>目标翻译语言</span>
+                  <select name="target"></select>
+                </label>
+              </div>
+              <label class="field">
+                <span>中转听译模式</span>
+                <select name="relayDelaySec">
+                  <option value="0">直连（0 秒，电视本地取音）</option>
+                  <option value="10">风语中转提前听译（约延迟 10 秒）</option>
+                  <option value="15">风语中转提前听译（约延迟 15 秒）</option>
+                </select>
+              </label>
+              <div class="hint">中转听译可减轻电视解码压力并按播放进度精准对齐字幕，中转异常时会自动回退直连。</div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" id="probeBtn" class="ok" style="flex:1">检测风语服务</button>
+                <button type="button" id="previewBtn" style="flex:1">试译一句</button>
+              </div>
+              <div id="transTestOut" class="hint" style="min-height:18px;color:var(--accent)"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h3>字幕样式微调</h3></div>
+              <label class="field">
+                <span>主字幕字号 <b id="sizeVal">26sp</b></span>
+                <input name="size" type="range" min="14" max="44" step="2">
+              </label>
+              <label class="field">
+                <span>描边粗细 <b id="outlineVal">2</b></span>
+                <input name="outline" type="range" min="0" max="5" step="1">
+              </label>
+              <label class="field">
+                <span>背景不透明度 <b id="bgVal">50%</b></span>
+                <input name="background" type="range" min="0" max="100" step="5">
+              </label>
+              <label class="field">
+                <span>字幕对齐位置</span>
+                <select name="captionAlign">
+                  <option value="0">底部对齐（向上滚动）</option>
+                  <option value="1">顶部对齐（向上滚动）</option>
+                </select>
+              </label>
+              <div class="grid-2">
+                <label class="field">
+                  <span>距底部 <b id="bottomVal">25%</b></span>
+                  <input name="captionBottom" type="range" min="5" max="45" step="5">
+                </label>
+                <label class="field">
+                  <span>距顶部 <b id="topVal">8%</b></span>
+                  <input name="captionTop" type="range" min="5" max="45" step="1">
+                </label>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: SOURCES, ENGINE & SETTINGS -->
+        <section class="tab-pane" data-pane="settings" hidden>
+          <div class="page-head">
+            <div>
+              <h2>订阅、播放内核与网络设置</h2>
+              <p>管理直播源、自动节目单、播放器内核、代理以及配置备份</p>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <h3>直播源与节目单</h3>
+                <button type="button" class="sm" data-cmd="reload_catalog">🔄 立即重载</button>
+              </div>
+              <label class="field">
+                <span>直播源地址 (M3U / TVBox)</span>
+                <input name="playlist" type="url" placeholder="http://192.168.1.2:1905/live.m3u">
+              </label>
+              <div id="sourcesHistoryWrap" hidden>
+                <div class="hint">历史直播源（点击填入）</div>
+                <div class="hist-list" id="sourcesHistory"></div>
+              </div>
+              <label class="field">
+                <span>自定义节目单地址 (XMLTV / GZ)</span>
+                <input name="epg" type="url" placeholder="留空自动使用 M3U 内置 x-tvg-url">
+              </label>
+              <div id="autoEpgBanner" class="pill ok" style="align-self:flex-start;max-width:100%;overflow:hidden;text-overflow:ellipsis" hidden></div>
+              <div id="guidesHistoryWrap" hidden>
+                <div class="hint">历史节目单（点击填入）</div>
+                <div class="hist-list" id="guidesHistory"></div>
+              </div>
+              <div class="grid-2">
+                <label class="field">
+                  <span>订阅缓存（小时）</span>
+                  <input name="cacheHours" type="number" min="0" max="168">
+                </label>
+                <label class="field">
+                  <span>全局 User-Agent</span>
+                  <input name="ua" type="text">
+                </label>
+              </div>
+              <div class="switch-row">
+                <div class="meta"><strong>精简频道列表</strong><small>仅保留 CCTV 开头或“卫视”结尾的频道</small></div>
+                <label class="switch"><input type="checkbox" name="simplify"><i></i></label>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                <button type="button" class="sm warn" data-cmd="clear_cache">清除缓存与线路记忆</button>
+                <button type="button" class="sm" data-cmd="clear_recent">清空最近观看</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h3>播放内核与电视体验</h3></div>
+              <div class="grid-2">
+                <label class="field">
+                  <span>默认直播内核</span>
+                  <select name="liveEngine"></select>
+                </label>
+                <label class="field">
+                  <span>选台界面样式</span>
+                  <select name="channelLayout">
+                    <option value="0">侧边三栏（推荐）</option>
+                    <option value="1">底部精简横栏</option>
+                  </select>
+                </label>
+              </div>
+              <div class="grid-2">
+                <label class="field">
+                  <span>线路连接超时（秒）</span>
+                  <input name="bufferTimeoutSec" type="number" min="6" max="20">
+                </label>
+                <label class="field">
+                  <span>屏显时钟</span>
+                  <select name="clock">
+                    <option value="0">隐藏</option>
+                    <option value="1">常显</option>
+                    <option value="2">整点提醒</option>
+                    <option value="3">半点提醒</option>
+                  </select>
+                </label>
+              </div>
+              <div class="grid-2">
+                <label class="field">
+                  <span>界面缩放密度 <b id="densityVal">100%</b></span>
+                  <input name="density" type="range" min="80" max="120" step="10">
+                </label>
+                <label class="field">
+                  <span>界面字体缩放 <b id="fontVal">100%</b></span>
+                  <input name="font" type="range" min="80" max="120" step="10">
+                </label>
+              </div>
+              <div class="switch-row">
+                <div class="meta"><strong>失败自动切备用线路</strong><small>当前线路报错或超时后自动切换同台其他线路</small></div>
+                <label class="switch"><input type="checkbox" name="autoNextRoute"><i></i></label>
+              </div>
+              <div class="switch-row">
+                <div class="meta"><strong>上下键换台反转</strong><small>开启后上键切下一台、下键切上一台</small></div>
+                <label class="switch"><input type="checkbox" name="reverse"><i></i></label>
+              </div>
+              <div class="grid-3">
+                <div class="switch-row" style="padding:8px 10px">
+                  <div class="meta"><strong>开机自启</strong></div>
+                  <label class="switch"><input type="checkbox" name="boot"><i></i></label>
+                </div>
+                <div class="switch-row" style="padding:8px 10px">
+                  <div class="meta"><strong>画中画</strong></div>
+                  <label class="switch"><input type="checkbox" name="pip"><i></i></label>
+                </div>
+                <div class="switch-row" style="padding:8px 10px">
+                  <div class="meta"><strong>调试浮层</strong></div>
+                  <label class="switch"><input type="checkbox" name="debug"><i></i></label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head"><h3>网络代理</h3></div>
+              <label class="field">
+                <span>总代理（HTTP / SOCKS5，可选）</span>
+                <input name="globalProxy" type="url" placeholder="http://192.168.1.10:7890" autocomplete="off">
+              </label>
+              <div class="hint">填写电视可访问的代理地址，局域网 IP 自动直连。</div>
+              <label class="field">
+                <span>GitHub 加速前缀（可选）</span>
+                <input name="githubProxy" type="url" placeholder="https://proxy.example.com/" autocomplete="off">
+              </label>
+              <div class="hint">以 / 结尾的 HTTPS 前缀，仅用于 GitHub 资源；订阅支持直接粘贴 blob 链接。</div>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h3>配置备份与迁移</h3></div>
+              <div class="hint">可导出当前电视的所有订阅、字幕样式、播放内核、代理和收藏夹为 JSON 文件（不含敏感令牌），换设备或重装后一键导入恢复。</div>
+              <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">
+                <button type="button" id="exportBackupBtn" class="ok" style="flex:1">⬇ 导出配置备份</button>
+                <button type="button" id="importBackupBtn" style="flex:1">⬆ 导入 JSON 恢复</button>
+                <input type="file" id="backupFileInput" accept=".json,application/json" hidden>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 5: APK UPLOAD, UPDATES & LOGS -->
+        <section class="tab-pane" data-pane="system" hidden>
+          <div class="page-head">
+            <div>
+              <h2>应用推包、在线更新与运行日志</h2>
+              <p>局域网直传 APK 安装包、配置发行版检测地址及实时排查日志</p>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card-head"><h3>局域网推送 APK 安装</h3></div>
+              <div class="dropzone" id="apkDropzone">
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                <strong id="apkFileName">拖拽 APK 到此处，或点击选择安装包</strong>
+                <small class="hint" id="apkFileMeta">支持最大 256 MB，上传完成后需在电视确认安装</small>
+                <input type="file" id="apkInput" accept=".apk" hidden>
+              </div>
+              <div id="apkProgWrap" hidden>
+                <div class="prog-row"><span id="apkProgLabel">正在上传…</span><b id="apkProgPct">0%</b></div>
+                <div class="bar" style="margin-top:6px"><i id="apkProgFill" style="width:0%"></i></div>
+              </div>
+              <button type="button" id="uploadApkBtn" class="primary" disabled>开始发送到电视</button>
+            </div>
+
+            <div class="card">
+              <div class="card-head"><h3>在线更新配置</h3></div>
+              <label class="field">
+                <span>最新发行版 API（GitHub / Gitee）</span>
+                <input name="releaseApi" type="url" placeholder="https://api.github.com/repos/所有者/仓库/releases/latest">
+              </label>
+              <label class="field">
+                <span>更新专用代理前缀（可选）</span>
+                <input name="proxy" type="url" placeholder="https://proxy.example.com/">
+              </label>
+              <div class="switch-row">
+                <div class="meta"><strong>新版本弹窗强提醒</strong><small>检测到新版时在电视直接弹出升级确认框</small></div>
+                <label class="switch"><input type="checkbox" name="strongReminder"><i></i></label>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <h3>电视实时运行日志</h3>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                <input type="text" id="logFilterInput" placeholder="过滤关键字…" style="width:160px;padding:6px 10px;font-size:13px">
+                <button type="button" class="sm" id="logAutoBtn">自动刷新：关</button>
+                <button type="button" class="sm" id="refreshLogsBtn">刷新</button>
+                <button type="button" class="sm" id="copyLogsBtn">复制全部</button>
+              </div>
+            </div>
+            <div id="logBox" class="log-box">暂无日志</div>
+          </div>
+        </section>
+      </form>
+    </main>
+  </div>
+
+  <!-- Dirty State Floating Save Bar -->
+  <div class="save-bar" id="saveBar" hidden>
+    <div style="display:flex;align-items:center;gap:8px;font-size:13px">
+      <i class="dot" style="background:var(--warn)"></i>
+      <span>检测到未保存的配置修改</span>
+    </div>
+    <div style="display:flex;gap:8px">
+      <button type="button" class="sm ghost" id="discardBtn">放弃</button>
+      <button type="button" class="sm primary" id="saveBtn">保存到电视</button>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Nav -->
+  <nav class="mobile-nav" id="mobileNav">
+    <button type="button" class="active" data-tab="remote">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><circle cx="12" cy="9" r="2.5"/></svg>
+      遥控
+    </button>
+    <button type="button" data-tab="channels">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8"/></svg>
+      频道
+    </button>
+    <button type="button" data-tab="subtitles">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 12h4m4 0h4M6 16h8"/></svg>
+      字幕
+    </button>
+    <button type="button" data-tab="settings">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M4.9 4.9l2.1 2.1m10 10l2.1 2.1M2 12h3m14 0h3M4.9 19.1l2.1-2.1m10-10l2.1-2.1"/></svg>
+      设置
+    </button>
+    <button type="button" data-tab="system">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+      系统
+    </button>
+  </nav>
 </div>
-<button type="button" id="backLive" data-cmd="live" hidden>返回直播</button>
-<output id="ctrlOut" role="status"></output>
-</section>
-<section>
-<h2>直播与节目单</h2>
-<label>直播源<input name="playlist" type="url" placeholder="M3U 或 TVBox 地址"></label>
-<label>节目单（留空自动使用 M3U 内置 x-tvg-url）<input name="epg" type="url" placeholder="XML 或 XML.GZ 地址"></label>
-<small id="autoEpgHint"></small>
-<div class="grid">
-<label>选台界面<select name="channelLayout"><option value="0">侧边三栏（推荐）</option><option value="1">底部精简横栏</option></select></label>
-<label>线路超时（秒）<input name="bufferTimeoutSec" type="number" min="6" max="20" required></label>
+
+<!-- 7-Day EPG & Catchup Modal -->
+<div class="modal-mask" id="epgModal" hidden>
+  <div class="modal">
+    <div class="modal-head">
+      <div>
+        <strong id="epgModalTitle" style="font-size:17px">节目单</strong>
+        <div id="epgModalSub" class="hint">加载中…</div>
+      </div>
+      <button type="button" class="sm" id="closeEpgModal">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="chip-row" id="epgDayTabs"></div>
+      <div class="epg-list" id="epgList"></div>
+    </div>
+  </div>
 </div>
-<div class="grid">
-<label>缓存小时数<input name="cacheHours" type="number" min="0" max="168" required></label>
-<label>失败自动切线路<select name="autoNextRoute"><option value="true">开启</option><option value="false">关闭</option></select></label>
-</div>
-<label>User-Agent<input name="ua" required></label>
-</section>
-<section>
-<h2>风语字幕</h2>
-<label>服务地址<input name="ws" type="url" placeholder="ws://192.168.1.2:18080" autocomplete="off"></label>
-<label>访问令牌<input name="token" type="password" autocomplete="new-password" placeholder="AUTH_TOKEN"></label>
-<div class="grid">
-<label>字幕内容<select name="mode"><option value="0">上译下原</option><option value="1">上原下译</option><option value="2">仅译文</option><option value="3">仅原文</option></select></label>
-<label id="targetField">翻译成<select name="target"></select></label>
-</div>
-<div class="grid actions">
-<button type="button" id="probe">检测连接</button>
-<button type="button" id="preview">试译</button>
-</div>
-<output id="result" role="status"></output>
-</section>
-<section>
-<h2>字幕样式</h2>
-<div class="grid">
-<label>主字幕字号<input name="size" type="number" min="14" max="44" required></label>
-<label>描边粗细<input name="outline" type="number" min="0" max="5" required></label>
-</div>
-<label>背景不透明度（<span id="bgVal">50</span>%）<input name="background" type="range" min="0" max="100"></label>
-<label>字幕对齐位置<select name="captionAlign"><option value="0">底部对齐（向上滚动）</option><option value="1">顶部对齐（向上滚动）</option></select></label>
-<div class="grid">
-<label>距底部（屏幕 %）<input name="captionBottom" type="number" min="5" max="45" required></label>
-<label>距顶部（屏幕 %）<input name="captionTop" type="number" min="5" max="45" required></label>
-</div>
-</section>
-<section>
-<h2>网络代理</h2>
-<label>总代理（可选）<input name="globalProxy" type="url" placeholder="http://192.168.1.10:7890" autocomplete="off"></label>
-<small>支持 HTTP 和 SOCKS5。请填电视能访问的主机和端口，局域网 IP 直连。</small>
-<label>GitHub 加速前缀（可选）<input name="githubProxy" type="url" placeholder="https://proxy.example.com/" autocomplete="off"></label>
-<small>只加速 GitHub 资源。直播源可直接填 GitHub 文件页或 Raw 链接，无需手动拼接前缀。</small>
-</section>
-<section>
-<h2>安装应用</h2>
-<label>最新发行版 API（可选）<input name="releaseApi" type="url" placeholder="GitHub 或 Gitee 的 releases/latest 地址"></label>
-<label>更新专用代理前缀（可选）<input name="proxy" type="url" placeholder="HTTPS 地址，以 / 结尾"></label>
-<small>仅用于版本检查和 APK 下载，优先于 GitHub 加速前缀。</small>
-<input type="file" accept=".apk" id="apk" aria-label="选择安装包">
-<button type="button" id="send">发送 APK 到电视</button>
-</section>
-<section><details><summary>运行日志</summary><button type="button" id="refreshLogs">刷新日志</button><output id="logs" style="white-space:pre-wrap"></output></details></section>
-<footer><button class="primary">保存到电视</button><output id="message" role="status"></output></footer>
-</form>
+
 <script>
-const el=id=>document.getElementById(id), form=document.querySelector('form')
-el('pin').value=location.hash.slice(1)
-history.replaceState(null,'','/')
-async function api(path,body){
-  const response=await fetch('/api/'+path,{method:body===undefined?'GET':'POST',headers:{'X-TV-Pin':el('pin').value},body})
-  const text=await response.text()
-  if(!response.ok) throw Error(text)
-  return text
-}
-function action(out,fn){
-  return async event=>{
-    event?.preventDefault()
-    el(out).textContent='正在处理…'
-    try{el(out).textContent=await fn()}catch(e){el(out).textContent=e.message}
+(() => {
+  const $ = id => document.getElementById(id);
+  const form = $('settingsForm');
+  const state = {
+    pin: '',
+    tab: 'remote',
+    settings: null,
+    status: null,
+    dirty: false,
+    savedWs: '',
+    hasToken: false,
+    probedLatencies: {},
+    probingChannelKey: '',
+    chGroup: '',
+    chQuery: '',
+    chOffset: 0,
+    chTotal: 0,
+    chItems: [],
+    chLoaded: false,
+    logs: [],
+    logAuto: false,
+    selectedApk: null,
+    pollTimer: null,
+    logTimer: null,
+    searchDebounce: null,
+  };
+
+  // Theme init
+  const savedTheme = localStorage.getItem('tv_theme');
+  if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+  function toggleTheme() {
+    const cur = document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+    const next = cur === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem('tv_theme', next);
   }
-}
-function renderStatus(st){
-  if(!st) return
-  el('nowTitle').textContent=st.channelName?(st.channelIndex+'. '+st.channelName+(st.isCatchup?'（回看中）':'')):'未播放频道'
-  el('nowSub').textContent=[st.channelGroup,st.programme,st.routeTotal?('线路 '+st.routeIndex+'/'+st.routeTotal):'',st.quality].filter(Boolean).join(' · ')||'等待加载…'
-  el('nowBadge').textContent=st.subtitleEnabled?'字幕开':(st.isMuted?'已静音':'直播')
-  el('backLive').hidden=!st.isCatchup
-  el('autoEpgHint').textContent=st.discoveredEpg?('当前已自动发现内置节目单：'+st.discoveredEpg):''
-}
-async function refreshStatus(){
-  try{renderStatus(JSON.parse(await api('status')))}catch(_){}
-}
-form.elements.background.oninput=()=>{el('bgVal').textContent=form.elements.background.value}
-el('connect').onclick=action('error',async()=>{
-  const settings=JSON.parse(await api('settings'))
-  el('logs').textContent=settings.logs.join('\n')
-  form.elements.target.replaceChildren(...Object.entries(settings.targets).map(([value,label])=>new Option(label,value)))
-  for(const field of form.elements) if(field.name in settings) field.value=String(settings[field.name])
-  el('bgVal').textContent=form.elements.background.value
-  renderStatus(settings.status)
-  rememberService(settings.ws,settings.hasToken)
-  el('pair').hidden=true
-  form.hidden=false
-  return ''
-})
-document.querySelectorAll('[data-cmd]').forEach(btn=>{
-  btn.onclick=async()=>{
-    el('ctrlOut').textContent='发送中…'
-    try{
-      el('ctrlOut').textContent=await api('control',JSON.stringify({action:btn.dataset.cmd}))
-      setTimeout(refreshStatus,500)
-    }catch(e){el('ctrlOut').textContent=e.message}
+  $('themeBtn').onclick = $('mobThemeBtn').onclick = toggleTheme;
+
+  function toast(msg, isErr = false) {
+    if (!msg) return;
+    const node = document.createElement('div');
+    node.className = 'toast' + (isErr ? ' err' : '');
+    node.textContent = msg;
+    $('toasts').appendChild(node);
+    setTimeout(() => node.remove(), 2800);
   }
-})
-form.onsubmit=action('message',async()=>{
-  const data=Object.fromEntries(new FormData(form))
-  data.autoNextRoute=data.autoNextRoute==='true'
-  const result=await api('settings',JSON.stringify(data))
-  const address=data.ws.trim()
-  const retained=data.token.trim()!=='' || (address===savedAddress && hasToken)
-  if(form.elements.token.value===data.token) form.elements.token.value=''
-  rememberService(address,retained)
-  return result
-})
-let savedAddress='',hasToken=false,revision=0
-function rememberService(address,configured){
-  savedAddress=address
-  hasToken=configured
-  renderService()
-}
-function renderService(){
-  revision++
-  const {ws,token,mode,target}=form.elements
-  token.placeholder=hasToken&&ws.value.trim()===savedAddress?'已保存，留空保留':'请输入 AUTH_TOKEN'
-  el('targetField').hidden=el('preview').hidden=mode.value==='3'
-  el('preview').textContent='试译 · '+(target.selectedOptions[0]?.text||'')
-  el('result').textContent=''
-}
-for(const name of ['ws','mode','target','token']) form.elements[name].oninput=renderService
-for(const id of ['preview','probe']) el(id).onclick=async()=>{
-  const {ws,token,target}=form.elements, version=++revision
-  el('result').textContent=id==='probe'?'正在检测…':'正在试译…'
-  el('probe').disabled=el('preview').disabled=true
-  try{
-    const body=JSON.stringify({ws:ws.value.trim(),token:token.value,target:target.value})
-    const text=await api('translation/'+(id==='probe'?'test':'preview'),body)
-    if(version===revision) el('result').textContent=text
-  }catch(e){
-    if(version===revision) el('result').textContent=e.message
-  }finally{el('probe').disabled=el('preview').disabled=false}
-}
-el('refreshLogs').onclick=action('logs',async()=>{
-  const settings=JSON.parse(await api('settings'))
-  return settings.logs.join('\n')||'暂无日志'
-})
-el('send').onclick=action('message',()=>{
-  const file=el('apk').files[0]
-  if(!file) throw Error('请先选择 APK')
-  return api('upload/apk',file)
-})
-if(el('pin').value) el('connect').click()
+
+  function esc(str) {
+    return String(str ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+  }
+  function fmtTime(ms) {
+    if (!ms) return '';
+    const d = new Date(ms);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  function fmtDur(ms) {
+    const s = Math.max(0, Math.floor((ms || 0) / 1000));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h > 0 ? `${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}` : `${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+  }
+  function dayKey(ms) {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  }
+  function dayLabel(key) {
+    const now = new Date();
+    const mk = off => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + off); return dayKey(d.getTime()); };
+    if (key === mk(0)) return '今天';
+    if (key === mk(-1)) return '昨天';
+    if (key === mk(-2)) return '前天';
+    if (key === mk(1)) return '明天';
+    return key.slice(5);
+  }
+
+  async function api(path, body, raw = false) {
+    const opt = { method: body === undefined ? 'GET' : 'POST', headers: { 'X-TV-Pin': state.pin } };
+    if (body !== undefined) {
+      if (typeof body === 'string') opt.body = body;
+      else { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+    }
+    const resp = await fetch('/api/' + path, opt);
+    const text = await resp.text();
+    if (resp.status === 401) {
+      sessionStorage.removeItem('tv_pin');
+      disconnect('配对码已过期或无效，请重新连接');
+      throw Error(text || '配对码无效');
+    }
+    if (!resp.ok) throw Error(text || `HTTP ${resp.status}`);
+    return raw ? text : text;
+  }
+
+  // Tabs
+  function switchTab(tab) {
+    state.tab = tab;
+    document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== tab);
+    if (tab === 'channels' && !state.chLoaded) loadChannels(true);
+    if (tab === 'system') refreshLogs();
+  }
+  document.querySelectorAll('[data-tab]').forEach(btn => btn.onclick = () => switchTab(btn.dataset.tab));
+
+  function disconnect(msg) {
+    clearInterval(state.pollTimer);
+    clearInterval(state.logTimer);
+    state.pollTimer = state.logTimer = null;
+    $('appShell').hidden = true;
+    $('pairScreen').hidden = false;
+    if (msg) $('pairErr').textContent = msg;
+  }
+  $('logoutBtn').onclick = $('mobLogoutBtn').onclick = () => {
+    sessionStorage.removeItem('tv_pin');
+    disconnect('');
+  };
+
+  // Connect flow
+  async function connectWithPin(pin) {
+    state.pin = pin.trim();
+    if (!state.pin) { $('pairErr').textContent = '请输入 8 位配对码'; return; }
+    $('pairErr').textContent = '';
+    $('connectBtn').disabled = true;
+    $('connectBtn').textContent = '连接中…';
+    try {
+      const data = JSON.parse(await api('settings'));
+      sessionStorage.setItem('tv_pin', state.pin);
+      hydrateSettings(data);
+      renderStatus(data.status);
+      $('pairScreen').hidden = true;
+      $('appShell').hidden = false;
+      const reqTab = new URLSearchParams(location.search).get('tab');
+      if (reqTab && ['remote','channels','subtitles','settings','system'].includes(reqTab)) switchTab(reqTab);
+      startPolling();
+      toast('已连接电视控制台');
+    } catch (e) {
+      $('pairErr').textContent = e.message || '无法连接电视';
+    } finally {
+      $('connectBtn').disabled = false;
+      $('connectBtn').textContent = '连接电视';
+    }
+  }
+  $('connectBtn').onclick = () => connectWithPin($('pinInput').value);
+  $('pinInput').addEventListener('keydown', e => { if (e.key === 'Enter') connectWithPin($('pinInput').value); });
+
+  function startPolling() {
+    clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(() => {
+      if (!document.hidden && !$('appShell').hidden) refreshStatus();
+    }, 2600);
+  }
+
+  async function refreshStatus() {
+    try {
+      const st = JSON.parse(await api('status'));
+      renderStatus(st);
+    } catch (_) {}
+  }
+
+  function renderLogo(container, logo, name, isRadio) {
+    if (logo) {
+      container.innerHTML = `<img src="${esc(logo)}" alt="" onerror="this.remove();this.parentNode.textContent='${esc((isRadio ? 'FM' : (name || 'TV').slice(0,2)))}'">`;
+    } else {
+      container.textContent = isRadio ? 'FM' : (name || 'TV').slice(0, 2);
+    }
+  }
+
+  function renderStatus(st) {
+    if (!st) return;
+    const prevKey = state.status?.channelKey;
+    state.status = st;
+    if (prevKey && prevKey !== st.channelKey) {
+      state.probedLatencies = {};
+    }
+
+    const name = st.channelName || '未播放频道';
+    const subParts = [st.channelGroup, st.programme, st.quality].filter(Boolean);
+    $('sideDev').textContent = `${st.deviceModel || 'Android TV'} · v${st.appVersion || '1.0'}`;
+    $('sideNowName').textContent = st.channelIndex ? `${st.channelIndex}. ${name}` : name;
+    $('sideNowSub').textContent = subParts.join(' · ') || '等待电视播放';
+    $('mobNowName').textContent = st.channelIndex ? `${st.channelIndex}. ${name}` : name;
+    $('mobNowSub').textContent = subParts.join(' · ') || '已连接';
+
+    renderLogo($('heroLogo'), st.logo, st.channelName, st.isRadio);
+    $('heroNum').textContent = st.channelIndex ? String(st.channelIndex).padStart(2, '0') : '--';
+    $('heroName').textContent = name;
+
+    const favBtn = $('heroFavBtn');
+    favBtn.textContent = st.isFavorite ? '★ 已收藏' : '☆ 收藏';
+    favBtn.className = 'sm' + (st.isFavorite ? ' warn' : '');
+
+    const badges = [];
+    if (st.channelGroup) badges.push(`<span class="pill">${esc(st.channelGroup)}</span>`);
+    if (st.isCatchup) badges.push(`<span class="pill warn">● 回看中</span>`);
+    else if (st.channelName) badges.push(`<span class="pill ok">● 直播中</span>`);
+    if (st.routeTotal) badges.push(`<span class="pill">线路 ${st.routeIndex}/${st.routeTotal}</span>`);
+    if (st.quality) badges.push(`<span class="pill cyan">${esc(st.quality)}</span>`);
+    if (st.engineLabel && !(st.quality || '').toUpperCase().startsWith(st.engineLabel.toUpperCase())) {
+      badges.push(`<span class="pill violet">内核 ${esc(st.engineLabel)}</span>`);
+    }
+    if (st.isMuted) badges.push(`<span class="pill danger">已静音</span>`);
+    if (st.isRadio) badges.push(`<span class="pill violet">音频广播</span>`);
+    $('heroBadges').innerHTML = badges.join('');
+
+    // Programme progress
+    const hasProg = Boolean(st.programme);
+    $('heroProgWrap').hidden = !hasProg;
+    if (hasProg) {
+      $('heroProgTitle').textContent = (st.isCatchup ? '正在回看：' : '正在播出：') + st.programme;
+      $('heroProgTime').textContent = st.programmeStart && st.programmeEnd ? `${fmtTime(st.programmeStart)} - ${fmtTime(st.programmeEnd)}` : '';
+      const dur = Math.max(1, (st.programmeEnd || 0) - (st.programmeStart || 0));
+      const pct = st.programmeStart && st.programmeEnd ? Math.min(100, Math.max(0, ((st.now - st.programmeStart) / dur) * 100)) : 0;
+      $('heroProgBar').firstElementChild.style.width = `${pct.toFixed(1)}%`;
+      $('heroNextRow').hidden = !st.nextProgramme;
+      if (st.nextProgramme) $('heroNextRow').textContent = '稍后播出：' + st.nextProgramme;
+    }
+
+    // Catchup controls
+    $('catchupCtrl').hidden = !st.isCatchup;
+    if (st.isCatchup) {
+      const dur = Math.max(1000, st.catchupDurationMs || 1000);
+      const pos = Math.min(dur, Math.max(0, st.catchupPositionMs || 0));
+      $('catchupTimeText').textContent = `${fmtDur(pos)} / ${fmtDur(dur)}`;
+      $('catchupBarFill').style.width = `${(pos / dur * 100).toFixed(1)}%`;
+      $('speedSelect').value = String(Number(st.playbackSpeed || 1));
+    }
+
+    // Live Subtitle Mirror
+    $('subMirror').hidden = !st.subtitleEnabled;
+    if (st.subtitleEnabled) {
+      const langTxt = st.subtitleLang ? ` · ${st.subtitleLang}` : '';
+      $('subMirrorStatus').textContent = `实时字幕：${st.subtitleStatus || '连接中'}${langTxt}`;
+      const metrics = [];
+      if (st.asrMs > 0) metrics.push(`ASR ${st.asrMs}ms`);
+      if (st.translateMs > 0) metrics.push(`译 ${st.translateMs}ms`);
+      $('subMirrorMetrics').textContent = metrics.join(' · ');
+      $('subMirrorZh').textContent = st.subtitleTranslated || st.subtitleText || '等待人声识别…';
+      $('subMirrorOrig').textContent = st.subtitleTranslated && st.subtitleText && st.subtitleTranslated !== st.subtitleText ? st.subtitleText : '';
+    }
+
+    // Remote buttons state
+    $('playPauseBtn').textContent = st.isPlaying ? '⏸ 暂停' : '▶ 继续';
+    $('muteToggleBtn').classList.toggle('danger', !!st.isMuted);
+    $('muteToggleBtn').textContent = st.isMuted ? '🔊 取消静音' : '🔇 静音';
+    $('subToggleBtn').classList.toggle('ok', !!st.subtitleEnabled);
+    $('subToggleBtn').textContent = st.subtitleEnabled ? '💬 字幕：开' : '💬 字幕：关';
+    $('prevChBtn').disabled = !st.hasPrevious;
+
+    // Aspect & Sleep pills
+    document.querySelectorAll('[data-aspect]').forEach(b => b.classList.toggle('active', Number(b.dataset.aspect) === Number(st.aspect)));
+    $('sleepPill').hidden = !(st.sleepRemainingMin > 0);
+    if (st.sleepRemainingMin > 0) $('sleepPill').textContent = `定时剩余 ${st.sleepRemainingMin} 分钟`;
+    document.querySelectorAll('[data-sleep]').forEach(b => {
+      const v = Number(b.dataset.sleep);
+      b.classList.toggle('active', (v === 0 && !st.sleepRemainingMin) || (v > 0 && st.sleepRemainingMin > 0 && Math.abs(st.sleepRemainingMin - v) <= 7));
+    });
+
+    // Per-channel engine & source lang
+    if ($('channelEngineSel').options.length) {
+      $('channelEngineSel').value = st.channelEngine || '';
+    }
+    if ($('channelSourceLangSel').options.length) {
+      $('channelSourceLangSel').value = st.subtitleSource || 'auto';
+    }
+
+    // Audio tracks
+    const tracks = st.audioTracks || [];
+    $('audioTrackField').hidden = tracks.length <= 1;
+    if (tracks.length > 1) {
+      const sel = $('audioTrackSel');
+      const sig = tracks.map(t => `${t.groupIndex}:${t.trackIndex}:${t.selected}`).join('|');
+      if (sel.dataset.sig !== sig) {
+        sel.dataset.sig = sig;
+        sel.replaceChildren(...tracks.map(t => {
+          const o = new Option(t.label, `${t.groupIndex}:${t.trackIndex}`);
+          o.selected = t.selected;
+          return o;
+        }));
+      }
+    }
+
+    // Auto-discovered EPG hint
+    if (st.discoveredEpg) {
+      $('autoEpgBanner').hidden = false;
+      $('autoEpgBanner').textContent = `已自动发现内置 EPG：${st.discoveredEpg}`;
+    } else {
+      $('autoEpgBanner').hidden = true;
+    }
+
+    // Routes list
+    renderRoutes(st.routes || []);
+  }
+
+  function renderRoutes(routes) {
+    $('routeCountPill').textContent = `${routes.length} 条`;
+    const box = $('routeList');
+    if (!routes.length) {
+      box.innerHTML = '<div class="hint">当前频道暂无线路信息</div>';
+      return;
+    }
+    box.innerHTML = routes.map(r => {
+      const lat = state.probedLatencies[r.index];
+      let latPill = '';
+      if (typeof lat === 'number') {
+        if (lat < 0) latPill = '<span class="pill danger">超时</span>';
+        else if (lat < 300) latPill = `<span class="pill ok">${lat}ms</span>`;
+        else if (lat < 1000) latPill = `<span class="pill warn">${lat}ms</span>`;
+        else latPill = `<span class="pill danger">${lat}ms</span>`;
+      }
+      return `<button type="button" class="route-item${r.active ? ' active' : ''}" data-route-idx="${r.index}">
+        <div class="info">
+          <div class="top">
+            <span>线路 ${r.index + 1}</span>
+            <span class="pill">${esc(r.protocol)}</span>
+            ${r.catchup ? '<span class="pill ok">回看</span>' : ''}
+            ${r.preferred && !r.active ? '<span class="pill warn">优选</span>' : ''}
+          </div>
+          <div class="sub">${esc(r.label)}</div>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center">
+          ${latPill}
+          ${r.active ? '<span class="pill cyan">当前</span>' : ''}
+        </div>
+      </button>`;
+    }).join('');
+    box.querySelectorAll('[data-route-idx]').forEach(btn => {
+      btn.onclick = async () => {
+        try {
+          const msg = await api('tune', { route: Number(btn.dataset.routeIdx) });
+          toast(msg);
+          setTimeout(refreshStatus, 450);
+        } catch (e) { toast(e.message, true); }
+      };
+    });
+  }
+
+  // Probe routes speed test
+  $('probeRoutesBtn').onclick = async () => {
+    const btn = $('probeRoutesBtn');
+    btn.disabled = true;
+    btn.textContent = '测速中…';
+    try {
+      const res = JSON.parse(await api('routes/probe', {}));
+      const map = {};
+      let best = null;
+      (res.results || []).forEach(item => {
+        map[item.index] = item.latencyMs;
+        if (item.latencyMs > 0 && (!best || item.latencyMs < best.latencyMs)) best = item;
+      });
+      state.probedLatencies = map;
+      renderRoutes(state.status?.routes || []);
+      toast(best ? `测速完成：最快为线路 ${best.index + 1} (${best.latencyMs}ms)` : '测速完成，未检测到可用 HTTP 线路');
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '⚡ 一键并发测速';
+    }
+  };
+
+  // Remote commands
+  async function sendControl(action, extra = {}) {
+    try {
+      const msg = await api('control', Object.assign({ action }, extra));
+      toast(msg);
+      setTimeout(refreshStatus, 350);
+      if (action === 'favorite' && state.chLoaded) setTimeout(() => loadChannels(true), 450);
+    } catch (e) { toast(e.message, true); }
+  }
+  document.querySelectorAll('[data-cmd]').forEach(btn => btn.onclick = () => sendControl(btn.dataset.cmd));
+  document.querySelectorAll('[data-panel]').forEach(btn => btn.onclick = () => sendControl('panel', { target: btn.dataset.panel }));
+  document.querySelectorAll('[data-seek]').forEach(btn => btn.onclick = () => sendControl('seek', { deltaMs: Number(btn.dataset.seek) }));
+  document.querySelectorAll('[data-aspect]').forEach(btn => btn.onclick = () => sendControl('aspect', { value: Number(btn.dataset.aspect) }));
+  document.querySelectorAll('[data-sleep]').forEach(btn => btn.onclick = () => sendControl('sleep', { minutes: Number(btn.dataset.sleep) }));
+  $('heroFavBtn').onclick = () => sendControl('favorite');
+  $('speedSelect').onchange = () => sendControl('speed', { speed: Number($('speedSelect').value) });
+  $('channelEngineSel').onchange = () => sendControl('channel_engine', { engine: $('channelEngineSel').value });
+  $('channelSourceLangSel').onchange = () => sendControl('source_lang', { lang: $('channelSourceLangSel').value });
+  $('audioTrackSel').onchange = () => {
+    const [g, t] = $('audioTrackSel').value.split(':').map(Number);
+    sendControl('audio_track', { groupIndex: g, trackIndex: t });
+  };
+  $('manualRefreshStatusBtn').onclick = () => refreshStatus().then(() => toast('已刷新状态'));
+  $('openCurrentEpgBtn').onclick = () => openEpgModal(state.status?.channelKey || '', state.status?.channelName || '当前频道');
+
+  // Channels & 7-Day EPG Browser
+  async function loadChannels(reset = true) {
+    if (reset) { state.chOffset = 0; state.chItems = []; }
+    const params = new URLSearchParams({
+      group: state.chGroup,
+      q: state.chQuery,
+      offset: String(state.chOffset),
+      limit: '60',
+    });
+    try {
+      const data = JSON.parse(await api('channels?' + params.toString()));
+      state.chLoaded = true;
+      state.chTotal = data.total || 0;
+      state.chItems = reset ? (data.items || []) : state.chItems.concat(data.items || []);
+      state.chOffset = state.chItems.length;
+      renderGroups(data.groups || []);
+      renderChannelGrid(data.now || Date.now());
+      $('chSummary').textContent = `当前筛选共 ${state.chTotal} 个频道（已展示 ${state.chItems.length} 个），点击即可推送电视播放`;
+      $('loadMoreChBtn').hidden = state.chItems.length >= state.chTotal;
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
+  function renderGroups(groups) {
+    const row = $('groupRow');
+    row.innerHTML = groups.map(g =>
+      `<button type="button" class="${g.id === state.chGroup ? 'active' : ''}" data-gid="${esc(g.id)}">${esc(g.name)} <span style="opacity:.65;font-size:11px">${g.count}</span></button>`
+    ).join('');
+    row.querySelectorAll('[data-gid]').forEach(btn => {
+      btn.onclick = () => {
+        state.chGroup = btn.dataset.gid;
+        loadChannels(true);
+      };
+    });
+  }
+
+  function renderChannelGrid(nowMs) {
+    const grid = $('chGrid');
+    if (!state.chItems.length) {
+      grid.innerHTML = '<div class="card" style="grid-column:1/-1;text-align:center;color:var(--muted)">没有找到匹配的频道，试试切换分组或清空搜索词</div>';
+      return;
+    }
+    grid.innerHTML = state.chItems.map(ch => {
+      const pct = ch.programmeStart && ch.programmeEnd
+        ? Math.min(100, Math.max(0, ((nowMs - ch.programmeStart) / Math.max(1, ch.programmeEnd - ch.programmeStart)) * 100))
+        : 0;
+      const logoHtml = ch.logo
+        ? `<img src="${esc(ch.logo)}" loading="lazy" alt="" onerror="this.remove();this.parentNode.textContent='${esc(ch.isRadio ? 'FM' : ch.name.slice(0,2))}'">`
+        : esc(ch.isRadio ? 'FM' : ch.name.slice(0,2));
+      return `<div class="ch-card${ch.isPlaying ? ' playing' : ''}">
+        <div class="ch-logo sm">${logoHtml}</div>
+        <div class="ch-card-main" data-tune-idx="${ch.index}">
+          <div class="ch-card-name">
+            <span class="num">${ch.index + 1}</span>
+            <span class="txt">${esc(ch.name)}</span>
+            ${ch.subtitleEnabled ? '<span class="pill warn">译</span>' : ''}
+            ${ch.hasCatchup ? '<span class="pill ok">回看</span>' : ''}
+            ${ch.isRadio ? '<span class="pill violet">广播</span>' : ''}
+          </div>
+          <div class="ch-card-prog">${esc(ch.currentProgramme || `${ch.group} · ${ch.routeCount} 条线路`)}</div>
+          ${ch.programmeStart ? `<div class="bar" style="height:3px;margin-top:2px"><i style="width:${pct.toFixed(1)}%"></i></div>` : ''}
+        </div>
+        <div class="ch-card-actions">
+          <button type="button" class="sm ${ch.isFavorite ? 'warn' : ''}" data-fav-key="${esc(ch.key)}" title="收藏/取消收藏">${ch.isFavorite ? '★' : '☆'}</button>
+          <button type="button" class="sm" data-epg-key="${esc(ch.key)}" data-epg-name="${esc(ch.name)}" title="7天节目单与回看">节目</button>
+        </div>
+      </div>`;
+    }).join('');
+    grid.querySelectorAll('[data-tune-idx]').forEach(el => {
+      el.onclick = async () => {
+        try {
+          const msg = await api('tune', { index: Number(el.dataset.tuneIdx) });
+          toast(msg);
+          setTimeout(() => { refreshStatus(); loadChannels(true); }, 450);
+        } catch (e) { toast(e.message, true); }
+      };
+    });
+    grid.querySelectorAll('[data-fav-key]').forEach(btn => {
+      btn.onclick = () => sendControl('favorite', { key: btn.dataset.favKey });
+    });
+    grid.querySelectorAll('[data-epg-key]').forEach(btn => {
+      btn.onclick = () => openEpgModal(btn.dataset.epgKey, btn.dataset.epgName);
+    });
+  }
+
+  $('chSearchInput').oninput = () => {
+    state.chQuery = $('chSearchInput').value.trim();
+    $('chSearchClear').hidden = !state.chQuery;
+    document.querySelectorAll('#quickFilterRow button').forEach(b => b.classList.toggle('active', b.dataset.q.toLowerCase() === state.chQuery.toLowerCase()));
+    clearTimeout(state.searchDebounce);
+    state.searchDebounce = setTimeout(() => loadChannels(true), 220);
+  };
+  $('chSearchClear').onclick = () => {
+    $('chSearchInput').value = '';
+    $('chSearchInput').oninput();
+  };
+  document.querySelectorAll('#quickFilterRow button').forEach(btn => {
+    btn.onclick = () => {
+      const next = state.chQuery.toLowerCase() === btn.dataset.q.toLowerCase() ? '' : btn.dataset.q;
+      $('chSearchInput').value = next;
+      $('chSearchInput').oninput();
+    };
+  });
+  $('loadMoreChBtn').onclick = () => loadChannels(false);
+  $('reloadChannelsBtn').onclick = () => loadChannels(true).then(() => toast('频道列表已刷新'));
+
+  // 7-Day EPG Modal
+  async function openEpgModal(key, name) {
+    $('epgModal').hidden = false;
+    $('epgModalTitle').textContent = `${name || '当前频道'} · 节目单`;
+    $('epgModalSub').textContent = '正在加载 7 天节目单…';
+    $('epgDayTabs').innerHTML = '';
+    $('epgList').innerHTML = '';
+    try {
+      const data = JSON.parse(await api('epg?key=' + encodeURIComponent(key || '')));
+      const progs = data.programmes || [];
+      $('epgModalTitle').textContent = `${data.stationName} · 节目单`;
+      $('epgModalSub').textContent = progs.length
+        ? `共 ${progs.length} 条节目 · ${data.hasCatchup ? '点击“回看”可直接在电视点播历史节目' : '当前频道暂不支持回看'}`
+        : '该频道暂无节目单数据';
+      if (!progs.length) {
+        $('epgList').innerHTML = '<div class="hint" style="text-align:center;padding:24px">暂无节目单数据</div>';
+        return;
+      }
+      const byDay = {};
+      progs.forEach(p => {
+        const k = dayKey(p.start);
+        (byDay[k] ||= []).push(p);
+      });
+      const days = Object.keys(byDay).sort();
+      const todayKey = dayKey(data.now || Date.now());
+      let activeDay = days.includes(todayKey) ? todayKey : days[days.length - 1];
+
+      function renderDay(dk) {
+        activeDay = dk;
+        $('epgDayTabs').querySelectorAll('button').forEach(b => b.classList.toggle('active', b.dataset.dk === dk));
+        const list = byDay[dk] || [];
+        $('epgList').innerHTML = list.map((p, idx) => {
+          const canClick = p.status === 'live' || p.status === 'replay';
+          const badge = p.status === 'live' ? '<span class="pill ok">直播中</span>'
+            : p.status === 'replay' ? '<span class="pill cyan">回看</span>'
+            : p.status === 'past' ? '<span class="pill">已结束</span>'
+            : '<span class="pill">未开播</span>';
+          return `<div class="epg-row ${p.status === 'live' ? 'live' : ''} ${canClick ? 'clickable' : ''}" data-pidx="${idx}">
+            <span class="t">${fmtTime(p.start)} - ${fmtTime(p.end)}</span>
+            <span class="name">${esc(p.title)}</span>
+            ${badge}
+          </div>`;
+        }).join('');
+        $('epgList').querySelectorAll('.clickable').forEach(row => {
+          row.onclick = async () => {
+            const p = list[Number(row.dataset.pidx)];
+            try {
+              const payload = p.status === 'replay'
+                ? { index: data.stationIndex, catchupStart: p.start, catchupEnd: p.end, catchupTitle: p.title }
+                : { index: data.stationIndex };
+              const msg = await api('tune', payload);
+              toast(msg);
+              $('epgModal').hidden = true;
+              setTimeout(refreshStatus, 500);
+            } catch (e) { toast(e.message, true); }
+          };
+        });
+        const liveEl = $('epgList').querySelector('.live');
+        if (liveEl) liveEl.scrollIntoView({ block: 'center' });
+      }
+
+      $('epgDayTabs').innerHTML = days.map(dk => `<button type="button" data-dk="${dk}">${dayLabel(dk)}</button>`).join('');
+      $('epgDayTabs').querySelectorAll('button').forEach(b => b.onclick = () => renderDay(b.dataset.dk));
+      renderDay(activeDay);
+    } catch (e) {
+      $('epgModalSub').textContent = e.message || '加载失败';
+    }
+  }
+  $('closeEpgModal').onclick = () => $('epgModal').hidden = true;
+  $('epgModal').onclick = e => { if (e.target === $('epgModal')) $('epgModal').hidden = true; };
+
+  // Settings Hydration & Live Subtitle Studio
+  function setDirty(flag) {
+    state.dirty = flag;
+    $('saveBar').hidden = !flag;
+  }
+
+  function hydrateSettings(s) {
+    state.settings = s;
+    state.savedWs = s.ws || '';
+    state.hasToken = Boolean(s.hasToken);
+    state.logs = s.logs || [];
+    renderLogs();
+
+    // Populate selects
+    form.elements.target.replaceChildren(...Object.entries(s.targets || {}).map(([v, l]) => new Option(l, v)));
+    const engines = s.availableEngines || [{ id: 'IJK', label: 'IJK' }, { id: 'MEDIA3', label: 'Media3' }, { id: 'SOFTWARE', label: 'Media3 软解' }];
+    form.elements.liveEngine.replaceChildren(...engines.map(e => new Option(e.label, e.id)));
+    $('channelEngineSel').replaceChildren(new Option('跟随默认内核', ''), ...engines.map(e => new Option(e.label, e.id)));
+    $('channelSourceLangSel').replaceChildren(...Object.entries(s.sourceLanguages || { auto: '自动' }).map(([v, l]) => new Option(l, v)));
+
+    for (const field of form.elements) {
+      if (!field.name || !(field.name in s)) continue;
+      if (field.type === 'checkbox') field.checked = Boolean(s[field.name]);
+      else field.value = String(s[field.name]);
+    }
+    form.elements.token.value = '';
+    renderHistory('sources', s.sources || []);
+    renderHistory('guides', s.guides || []);
+    updateServiceUi();
+    updateSubtitlePreview();
+    setDirty(false);
+  }
+
+  function renderHistory(kind, list) {
+    const wrap = $(kind + 'HistoryWrap');
+    const box = $(kind + 'History');
+    wrap.hidden = !list.length;
+    box.innerHTML = list.map(u => `<div class="hist-item">
+      <span class="url" title="${esc(u)}" data-fill="${esc(u)}">${esc(u)}</span>
+      <button type="button" class="sm ghost" style="padding:2px 7px" data-del="${esc(u)}">×</button>
+    </div>`).join('');
+    box.querySelectorAll('[data-fill]').forEach(el => {
+      el.onclick = () => {
+        form.elements[kind === 'sources' ? 'playlist' : 'epg'].value = el.dataset.fill;
+        setDirty(true);
+        toast('已填入地址，请点击底部“保存到电视”');
+      };
+    });
+    box.querySelectorAll('[data-del]').forEach(btn => {
+      btn.onclick = async () => {
+        try {
+          await api('history/delete', { kind, url: btn.dataset.del });
+          const next = (state.settings[kind] || []).filter(x => x !== btn.dataset.del);
+          state.settings[kind] = next;
+          renderHistory(kind, next);
+          toast('已删除历史记录');
+        } catch (e) { toast(e.message, true); }
+      };
+    });
+  }
+
+  function updateServiceUi() {
+    const { ws, token, mode, target } = form.elements;
+    const sameWs = ws.value.trim() === state.savedWs;
+    const configured = token.value.trim() !== '' || (state.hasToken && sameWs);
+    $('wsTokenPill').textContent = configured ? '令牌已就绪' : '令牌未设置';
+    $('wsTokenPill').className = 'pill ' + (configured ? 'ok' : 'warn');
+    token.placeholder = state.hasToken && sameWs ? '已保存在电视，留空则保留原令牌' : '请输入 AUTH_TOKEN';
+    $('targetField').hidden = $('previewBtn').hidden = mode.value === '3';
+    $('previewBtn').textContent = '试译 · ' + (target.selectedOptions[0]?.text || '');
+  }
+
+  function updateSubtitlePreview() {
+    const size = Number(form.elements.size.value || 26);
+    const outline = Number(form.elements.outline.value || 2);
+    const bg = Number(form.elements.background.value || 50);
+    const align = Number(form.elements.captionAlign.value || 0);
+    const bottom = Number(form.elements.captionBottom.value || 25);
+    const top = Number(form.elements.captionTop.value || 8);
+    const mode = Number(form.elements.mode.value || 0);
+
+    $('sizeVal').textContent = `${size}sp`;
+    $('outlineVal').textContent = String(outline);
+    $('bgVal').textContent = `${bg}%`;
+    $('bottomVal').textContent = `${bottom}%`;
+    $('topVal').textContent = `${top}%`;
+    $('densityVal').textContent = `${form.elements.density.value}%`;
+    $('fontVal').textContent = `${form.elements.font.value}%`;
+    $('previewBadge').textContent = align === 1 ? `顶部对齐 · 距顶 ${top}%` : `底部对齐 · 距底 ${bottom}%`;
+
+    const pos = $('tvSubPos');
+    if (align === 1) { pos.style.top = `${top}%`; pos.style.bottom = 'auto'; }
+    else { pos.style.bottom = `${bottom}%`; pos.style.top = 'auto'; }
+
+    const box = $('tvSubBox');
+    box.style.background = `rgba(0, 0, 0, ${(bg / 100).toFixed(2)})`;
+    const stroke = outline > 0
+      ? `0 0 ${outline * 2}px #000, ${outline}px ${outline}px 0 #000, -${outline}px -${outline}px 0 #000, ${outline}px -${outline}px 0 #000, -${outline}px ${outline}px 0 #000`
+      : 'none';
+
+    const mainEl = $('tvSubMain'), secEl = $('tvSubSec');
+    const scaled = Math.max(12, Math.round(size * 0.66));
+    const secScaled = Math.max(10, Math.round(scaled * 0.72));
+    mainEl.style.fontSize = `${scaled}px`;
+    secEl.style.fontSize = `${secScaled}px`;
+    mainEl.style.textShadow = secEl.style.textShadow = stroke;
+
+    const zh = '晚上好，欢迎收看实时双语直播。';
+    const en = 'Good evening, welcome to the live bilingual broadcast.';
+    if (mode === 0) { mainEl.textContent = zh; secEl.textContent = en; secEl.hidden = false; }
+    else if (mode === 1) { mainEl.textContent = en; secEl.textContent = zh; secEl.hidden = false; }
+    else if (mode === 2) { mainEl.textContent = zh; secEl.hidden = true; }
+    else { mainEl.textContent = en; secEl.hidden = true; }
+  }
+
+  form.addEventListener('input', () => {
+    updateServiceUi();
+    updateSubtitlePreview();
+    setDirty(true);
+  });
+
+  function collectSettingsPayload() {
+    const out = {};
+    for (const f of form.elements) {
+      if (!f.name) continue;
+      if (f.type === 'checkbox') out[f.name] = f.checked;
+      else if (f.type === 'number' || f.type === 'range' || ['mode','captionAlign','channelLayout','clock','relayDelaySec'].includes(f.name)) {
+        out[f.name] = Number(f.value);
+      } else out[f.name] = f.value;
+    }
+    return out;
+  }
+
+  async function saveSettings() {
+    const btn = $('saveBtn');
+    btn.disabled = true;
+    btn.textContent = '保存中…';
+    try {
+      const payload = collectSettingsPayload();
+      const msg = await api('settings', payload);
+      const fresh = JSON.parse(await api('settings'));
+      hydrateSettings(fresh);
+      renderStatus(fresh.status);
+      toast(msg || '已同步到电视');
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '保存到电视';
+    }
+  }
+  $('saveBtn').onclick = saveSettings;
+  $('discardBtn').onclick = () => { if (state.settings) { hydrateSettings(state.settings); toast('已撤销未保存修改'); } };
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && !$('appShell').hidden && state.dirty) {
+      e.preventDefault();
+      saveSettings();
+    }
+  });
+
+  // Translation Probe & Preview
+  async function runTransAction(kind) {
+    const { ws, token, target } = form.elements;
+    $('probeBtn').disabled = $('previewBtn').disabled = true;
+    $('transTestOut').textContent = kind === 'test' ? '正在检测风语服务…' : '正在试译…';
+    try {
+      const res = await api('translation/' + kind, { ws: ws.value.trim(), token: token.value, target: target.value });
+      $('transTestOut').textContent = res;
+      $('transTestOut').style.color = 'var(--ok)';
+      toast(res);
+    } catch (e) {
+      $('transTestOut').textContent = e.message;
+      $('transTestOut').style.color = 'var(--danger)';
+      toast(e.message, true);
+    } finally {
+      $('probeBtn').disabled = $('previewBtn').disabled = false;
+    }
+  }
+  $('probeBtn').onclick = () => runTransAction('test');
+  $('previewBtn').onclick = () => runTransAction('preview');
+
+  // Backup Export & Restore
+  $('exportBackupBtn').onclick = async () => {
+    try {
+      const text = await api('backup');
+      const blob = new Blob([text], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `tv-translation-backup-${dayKey(Date.now())}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast('已导出电视配置备份');
+    } catch (e) { toast(e.message, true); }
+  };
+  $('importBackupBtn').onclick = () => $('backupFileInput').click();
+  $('backupFileInput').onchange = async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const msg = await api('restore', text);
+      const fresh = JSON.parse(await api('settings'));
+      hydrateSettings(fresh);
+      toast(msg);
+    } catch (err) { toast(err.message, true); }
+  };
+
+  // Drag & Drop APK Upload with Real Progress
+  function setApkFile(file) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.apk')) { toast('请选择 .apk 安装包文件', true); return; }
+    state.selectedApk = file;
+    $('apkFileName').textContent = file.name;
+    $('apkFileMeta').textContent = `${(file.size / 1048576).toFixed(2)} MB · 点击下方按钮发送到电视`;
+    $('uploadApkBtn').disabled = false;
+  }
+  const dz = $('apkDropzone');
+  dz.onclick = () => $('apkInput').click();
+  $('apkInput').onchange = e => setApkFile(e.target.files[0]);
+  dz.ondragover = e => { e.preventDefault(); dz.classList.add('drag'); };
+  dz.ondragleave = () => dz.classList.remove('drag');
+  dz.ondrop = e => { e.preventDefault(); dz.classList.remove('drag'); setApkFile(e.dataTransfer.files[0]); };
+
+  $('uploadApkBtn').onclick = () => {
+    const file = state.selectedApk;
+    if (!file) return;
+    const btn = $('uploadApkBtn');
+    btn.disabled = true;
+    $('apkProgWrap').hidden = false;
+    $('apkProgLabel').textContent = '正在上传到电视…';
+    $('apkProgPct').textContent = '0%';
+    $('apkProgFill').style.width = '0%';
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/api/upload/apk');
+    xhr.setRequestHeader('X-TV-Pin', state.pin);
+    xhr.upload.onprogress = e => {
+      if (e.lengthComputable) {
+        const pct = Math.round((e.loaded / e.total) * 100);
+        $('apkProgPct').textContent = `${pct}%`;
+        $('apkProgFill').style.width = `${pct}%`;
+      }
+    };
+    xhr.onload = () => {
+      btn.disabled = false;
+      if (xhr.status >= 200 && xhr.status < 300) {
+        $('apkProgLabel').textContent = xhr.responseText || '上传完成，请在电视确认安装';
+        $('apkProgPct').textContent = '100%';
+        $('apkProgFill').style.width = '100%';
+        toast(xhr.responseText || '请在电视确认安装');
+      } else {
+        $('apkProgLabel').textContent = xhr.responseText || '上传失败';
+        toast(xhr.responseText || '上传失败', true);
+      }
+    };
+    xhr.onerror = () => {
+      btn.disabled = false;
+      $('apkProgLabel').textContent = '网络连接中断';
+      toast('APK 上传中断', true);
+    };
+    xhr.send(file);
+  };
+
+  // Logs Console
+  function renderLogs() {
+    const q = $('logFilterInput').value.trim().toLowerCase();
+    const lines = q ? state.logs.filter(l => l.toLowerCase().includes(q)) : state.logs;
+    $('logBox').textContent = lines.length ? lines.join('\n') : '暂无匹配日志';
+  }
+  async function refreshLogs() {
+    try {
+      const data = JSON.parse(await api('logs'));
+      state.logs = data.logs || [];
+      renderLogs();
+    } catch (_) {}
+  }
+  $('logFilterInput').oninput = renderLogs;
+  $('refreshLogsBtn').onclick = () => refreshLogs().then(() => toast('日志已刷新'));
+  $('copyLogsBtn').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(state.logs.join('\n'));
+      toast('已复制全部日志');
+    } catch (_) { toast('复制失败，请手动选中复制', true); }
+  };
+  $('logAutoBtn').onclick = () => {
+    state.logAuto = !state.logAuto;
+    $('logAutoBtn').textContent = `自动刷新：${state.logAuto ? '开' : '关'}`;
+    $('logAutoBtn').classList.toggle('active', state.logAuto);
+    clearInterval(state.logTimer);
+    if (state.logAuto) state.logTimer = setInterval(() => { if (state.tab === 'system' && !document.hidden) refreshLogs(); }, 3000);
+  };
+
+  // Auto-connect from QR hash or sessionStorage
+  const hashPin = location.hash.slice(1).trim();
+  if (hashPin) history.replaceState(null, '', location.pathname + location.search);
+  const initialPin = hashPin || sessionStorage.getItem('tv_pin') || '';
+  if (initialPin) {
+    $('pinInput').value = initialPin;
+    connectWithPin(initialPin);
+  }
+})();
 </script>
+</body>
 </html>

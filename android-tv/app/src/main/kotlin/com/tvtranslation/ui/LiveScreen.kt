@@ -26,11 +26,13 @@ import com.tvtranslation.data.*
 import com.tvtranslation.player.LiveVideo
 import com.tvtranslation.player.PcmTap
 import com.tvtranslation.player.PlaybackController
+import com.tvtranslation.player.probeRouteLatency
 import com.tvtranslation.system.Journal
 import com.tvtranslation.translation.*
-import com.tvtranslation.webserver.RemoteBridge
-import com.tvtranslation.webserver.RemoteStatus
+import com.tvtranslation.webserver.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.io.IOException
@@ -583,52 +585,385 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
     LoadCatalog(tv, s)
     UpdatePrompt(tv, s)
 
-    // Register remote companion bridge so mobile web page can see live status & control TV
+    // Register remote companion bridge so web console can inspect live state, browse channels/EPG, probe routes & control TV
     DisposableEffect(tv) {
         RemoteBridge.statusProvider = {
-            val st = tv.station
-            val cfg = currentSettings
-            val prog = st?.let { tv.guide.currentProgramme(it.key, tv.now)?.title }.orEmpty()
-            val pref = st?.let { cfg.translation[it.key] }
-            RemoteStatus(
-                channelName = st?.name.orEmpty(),
-                channelGroup = st?.group.orEmpty(),
-                channelIndex = if (st != null) tv.index + 1 else 0,
-                channelTotal = tv.stations.size,
-                routeIndex = if (st != null) tv.line + 1 else 0,
-                routeTotal = st?.routes?.size ?: 0,
-                quality = tv.quality,
-                programme = tv.catchup?.programme?.title ?: prog,
-                isCatchup = tv.catchup != null,
-                isMuted = tv.controller.isMuted,
-                subtitleEnabled = pref?.enabled == true,
-                discoveredEpg = tv.discoveredEpgUrl,
-            )
+            withContext(Dispatchers.Main.immediate) {
+                val st = tv.station
+                val cfg = currentSettings
+                val entries = st?.let { tv.guide[it.key].orEmpty() }.orEmpty()
+                val curIdx = entries.currentIndexAt(tv.now)
+                val curProg = if (curIdx >= 0) entries[curIdx] else null
+                val nextProg = if (curIdx >= 0) entries.getOrNull(curIdx + 1) else null
+                val pref = st?.let { cfg.translation[it.key] } ?: Translation()
+                val sub = tv.subtitleSnapshot
+                val activeCatchup = tv.catchup
+                val preferredUrl = st?.let { cfg.preferredRoutes[it.key] }
+                val routeItems = st?.routes?.mapIndexed { idx, r ->
+                    RemoteRouteItem(
+                        index = idx,
+                        label = r.displayLabel,
+                        protocol = r.protocolTag,
+                        catchup = r.supportsCatchup,
+                        active = idx == tv.line,
+                        preferred = r.url == preferredUrl,
+                    )
+                }.orEmpty()
+                val selectedEngine = st?.let { cfg.engineFor(it.key) } ?: cfg.defaultEngine()
+                val effectiveEngine = st?.let { s0 ->
+                    tv.route?.let { r0 ->
+                        selectedEngine.forStream(activeCatchup != null, pref.enabled, cfg.network, activeCatchup?.url ?: r0.url)
+                    }
+                } ?: selectedEngine
+                val audioItems = tv.controller.audioTracks.map {
+                    RemoteAudioTrack(it.groupIndex, it.trackIndex, it.label, it.selected)
+                }
+                RemoteStatus(
+                    channelKey = st?.key.orEmpty(),
+                    channelName = st?.name.orEmpty(),
+                    channelGroup = st?.group.orEmpty(),
+                    channelIndex = if (st != null) tv.index + 1 else 0,
+                    channelTotal = tv.stations.size,
+                    logo = st?.logo.orEmpty(),
+                    routeIndex = if (st != null) tv.line + 1 else 0,
+                    routeTotal = st?.routes?.size ?: 0,
+                    routes = routeItems,
+                    quality = tv.quality,
+                    programme = activeCatchup?.programme?.title ?: curProg?.title.orEmpty(),
+                    programmeStart = activeCatchup?.programme?.start ?: curProg?.start ?: 0L,
+                    programmeEnd = activeCatchup?.programme?.end ?: curProg?.end ?: 0L,
+                    nextProgramme = if (activeCatchup == null) nextProg?.title.orEmpty() else "",
+                    isCatchup = activeCatchup != null,
+                    catchupPositionMs = tv.controller.positionMs,
+                    catchupDurationMs = tv.controller.durationMs.takeIf { it > 0L }
+                        ?: activeCatchup?.let { (it.programme.end - it.programme.start).coerceAtLeast(0L) }
+                        ?: 0L,
+                    playbackSpeed = tv.controller.playbackSpeed,
+                    isPlaying = tv.controller.isPlaying,
+                    isMuted = tv.controller.isMuted,
+                    isFavorite = st != null && st.key in cfg.favorites,
+                    isRadio = st?.isRadio == true || tv.controller.isAudioOnly,
+                    hasCatchup = st != null && st.hasCatchup && entries.isNotEmpty(),
+                    hasPrevious = tv.previousStationKey.isNotEmpty() && tv.previousStationKey != st?.key,
+                    aspect = cfg.aspect,
+                    sleepRemainingMin = tv.sleepRemainingMinutes(),
+                    engineId = effectiveEngine.name,
+                    engineLabel = effectiveEngine.label,
+                    channelEngine = st?.let { cfg.channelEngines[it.key] }.orEmpty(),
+                    audioTracks = audioItems,
+                    subtitleEnabled = pref.enabled,
+                    subtitleSource = pref.source,
+                    subtitleDetected = pref.detected,
+                    subtitleStatus = sub?.status.orEmpty(),
+                    subtitleLang = sub?.lang.orEmpty(),
+                    subtitleText = sub?.text.orEmpty(),
+                    subtitleTranslated = sub?.translated.orEmpty(),
+                    asrMs = sub?.asr ?: 0L,
+                    translateMs = sub?.latency ?: 0L,
+                    discoveredEpg = tv.discoveredEpgUrl,
+                    loadingCatalog = tv.loadingCatalog,
+                    loadingGuide = tv.loadingGuide,
+                    catalogError = tv.catalogError,
+                )
+            }
         }
-        RemoteBridge.commandHandler = { action ->
-            scope.launch(Dispatchers.Main) {
+        RemoteBridge.channelsProvider = { group, query, offset, limit ->
+            val snapshot = withContext(Dispatchers.Main.immediate) {
+                Triple(tv.stations, tv.guide, Triple(currentSettings, tv.index, tv.now))
+            }
+            val stationsList = snapshot.first
+            val guideMap = snapshot.second
+            val (cfg, playingIdx, nowMs) = snapshot.third
+            val indexByKey = stationsList.withIndex().associate { it.value.key to it.index }
+            val recentList = cfg.recent.mapNotNull { key -> indexByKey[key]?.let { IndexedValue(it, stationsList[it]) } }
+            val favCount = stationsList.count { it.key in cfg.favorites }
+            val groups = buildList {
+                add(RemoteGroupItem("__favorites__", "★ 收藏", favCount))
+                add(RemoteGroupItem("__recent__", "⏱ 最近观看", recentList.size))
+                add(RemoteGroupItem("", "全部频道", stationsList.size))
+                stationsList.groupingBy { it.group }.eachCount().forEach { (g, c) ->
+                    add(RemoteGroupItem(g, g, c))
+                }
+            }
+            val base: List<IndexedValue<Station>> = when (group) {
+                "__favorites__" -> stationsList.withIndex().filter { it.value.key in cfg.favorites }
+                "__recent__" -> recentList
+                "" -> stationsList.withIndex().toList()
+                else -> stationsList.withIndex().filter { it.value.group == group }
+            }
+            val q = query.trim().lowercase()
+            val filtered = if (q.isEmpty()) base else base.filter { (idx, st) ->
+                when (q) {
+                    "回看" -> st.hasCatchup && guideMap[st.key].orEmpty().isNotEmpty()
+                    "广播" -> st.isRadio
+                    "收藏" -> st.key in cfg.favorites
+                    else -> st.name.lowercase().contains(q) ||
+                        st.group.lowercase().contains(q) ||
+                        st.alias.lowercase().contains(q) ||
+                        (idx + 1).toString() == q
+                }
+            }
+            val slice = filtered.drop(offset).take(limit).map { (idx, st) ->
+                val entries = guideMap[st.key].orEmpty()
+                val cur = entries.currentIndexAt(nowMs).let { if (it >= 0) entries[it] else null }
+                RemoteChannelItem(
+                    index = idx,
+                    key = st.key,
+                    name = st.name,
+                    group = st.group,
+                    logo = st.logo,
+                    routeCount = st.routes.size,
+                    hasCatchup = st.hasCatchup && entries.isNotEmpty(),
+                    isRadio = st.isRadio,
+                    isFavorite = st.key in cfg.favorites,
+                    isPlaying = idx == playingIdx,
+                    subtitleEnabled = cfg.translation[st.key]?.enabled == true,
+                    currentProgramme = cur?.title.orEmpty(),
+                    programmeStart = cur?.start ?: 0L,
+                    programmeEnd = cur?.end ?: 0L,
+                )
+            }
+            RemoteChannelsPage(groups = groups, total = filtered.size, offset = offset, items = slice)
+        }
+        RemoteBridge.epgProvider = { stationKey ->
+            withContext(Dispatchers.Main.immediate) {
+                val targetIdx = if (stationKey.isBlank()) tv.index
+                else tv.stations.indexOfFirst { it.key == stationKey }
+                val target = tv.stations.getOrNull(targetIdx) ?: return@withContext null
+                val list = tv.guide[target.key].orEmpty()
+                val now = tv.now
+                val items = list.map { p ->
+                    val status = when {
+                        now in p.start until p.end -> "live"
+                        p.end <= now && target.hasCatchup -> "replay"
+                        p.end <= now -> "past"
+                        else -> "upcoming"
+                    }
+                    RemoteEpgEntry(p.start, p.end, p.title, status)
+                }
+                RemoteEpgResponse(
+                    stationKey = target.key,
+                    stationName = target.name,
+                    stationIndex = targetIdx,
+                    hasCatchup = target.hasCatchup,
+                    now = now,
+                    programmes = items,
+                )
+            }
+        }
+        RemoteBridge.tuneHandler = { payload ->
+            withContext(Dispatchers.Main.immediate) {
+                val cfg = currentSettings
+                val targetIdx = when {
+                    payload.has("index") -> payload.optInt("index", -1)
+                    payload.has("key") -> tv.stations.indexOfFirst { it.key == payload.optString("key") }
+                    else -> tv.index
+                }
+                val target = tv.stations.getOrNull(targetIdx)
+                if (target == null) {
+                    "未找到指定频道"
+                } else if (payload.has("catchupStart") && payload.has("catchupEnd")) {
+                    val startMs = payload.optLong("catchupStart")
+                    val endMs = payload.optLong("catchupEnd")
+                    val title = payload.optString("catchupTitle").ifBlank { "节目回看" }
+                    val prog = tv.guide[target.key]?.firstOrNull { it.start == startMs && it.end == endMs }
+                        ?: Programme(startMs, endMs, title)
+                    tv.panel = Panel.None
+                    if (tv.startCatchup(target, targetIdx, prog, cfg)) {
+                        "已开始回看：${target.name} · ${prog.title}"
+                    } else {
+                        "该频道暂无可用回看线路"
+                    }
+                } else {
+                    val routeIdx = if (payload.has("route") && !payload.isNull("route")) payload.optInt("route") else null
+                    tv.panel = Panel.None
+                    tv.select(targetIdx, cfg, manual = routeIdx)
+                    if (routeIdx != null) "已切换至 ${target.name}（线路 ${routeIdx + 1}/${target.routes.size}）"
+                    else "已切换至 ${target.name}"
+                }
+            }
+        }
+        RemoteBridge.routeProbeHandler = {
+            val (st, cfg) = withContext(Dispatchers.Main.immediate) { tv.station to currentSettings }
+            if (st == null) emptyMap() else coroutineScope {
+                val sem = Semaphore(6)
+                st.routes.indices.take(24).map { idx ->
+                    async {
+                        sem.withPermit {
+                            idx to (probeRouteLatency(st.routes[idx], cfg.ua, cfg.network) ?: -1L)
+                        }
+                    }
+                }.awaitAll().toMap()
+            }
+        }
+        RemoteBridge.commandHandler = { action, payload ->
+            withContext(Dispatchers.Main.immediate) {
                 val cfg = currentSettings
                 when (action) {
-                    "prev" -> if (tv.stations.isNotEmpty()) tv.select(tv.index + if (cfg.reverse) 1 else -1, cfg)
-                    "next" -> if (tv.stations.isNotEmpty()) tv.select(tv.index + if (cfg.reverse) -1 else 1, cfg)
+                    "prev" -> {
+                        if (tv.stations.isNotEmpty()) tv.select(tv.index + if (cfg.reverse) 1 else -1, cfg)
+                        "已切换至上一频道"
+                    }
+                    "next" -> {
+                        if (tv.stations.isNotEmpty()) tv.select(tv.index + if (cfg.reverse) -1 else 1, cfg)
+                        "已切换至下一频道"
+                    }
+                    "previous_channel" -> {
+                        if (tv.switchToPrevious(cfg)) "已切回上一个观看频道" else "暂无上一个观看频道"
+                    }
+                    "route_prev" -> {
+                        val st = tv.station
+                        if (st != null && st.routes.size > 1) {
+                            val next = (tv.line - 1 + st.routes.size) % st.routes.size
+                            tv.select(tv.index, cfg, next)
+                            "已切换至线路 ${next + 1}/${st.routes.size}"
+                        } else "当前频道仅有一条线路"
+                    }
                     "route" -> {
                         val st = tv.station
                         if (st != null && st.routes.size > 1) {
-                            tv.select(tv.index, cfg, (tv.line + 1) % st.routes.size)
+                            val next = (tv.line + 1) % st.routes.size
+                            tv.select(tv.index, cfg, next)
+                            "已切换至线路 ${next + 1}/${st.routes.size}"
+                        } else "当前频道仅有一条线路"
+                    }
+                    "play_pause" -> {
+                        val playing = tv.controller.togglePlayPause()
+                        tv.toast(if (playing) "已继续播放" else "已暂停播放")
+                        if (playing) "已继续播放" else "已暂停播放"
+                    }
+                    "subtitle" -> {
+                        val st = tv.station
+                        if (st == null) "当前未播放频道" else {
+                            val pref = cfg.translation[st.key] ?: Translation()
+                            if (!pref.enabled && (cfg.ws.isBlank() || cfg.token.isBlank())) {
+                                "请先配置风语服务地址与令牌"
+                            } else {
+                                toggleChannelTranslation(tv, cfg, st) {}
+                                if (!pref.enabled) "已开启实时字幕" else "已关闭实时字幕"
+                            }
                         }
                     }
-                    "subtitle" -> tv.station?.let { toggleChannelTranslation(tv, cfg, it) {} }
                     "mute" -> {
                         val m = tv.controller.toggleMute()
                         tv.toast(if (m) "已静音" else "已取消静音")
+                        if (m) "已静音" else "已取消静音"
                     }
-                    "live" -> tv.exitCatchup()
-                    "refresh" -> tv.retryPlayback()
+                    "favorite" -> {
+                        val targetKey = payload.optString("key")
+                        val target = if (targetKey.isNotEmpty()) {
+                            tv.stations.firstOrNull { it.key == targetKey }
+                        } else tv.station
+                        if (target == null) "未找到频道" else {
+                            val existed = target.key in cfg.favorites
+                            tv.toggleFavorite(target, cfg)
+                            if (existed) "已取消收藏 · ${target.name}" else "已收藏 · ${target.name}"
+                        }
+                    }
+                    "live" -> {
+                        tv.exitCatchup()
+                        "已返回直播"
+                    }
+                    "refresh" -> {
+                        tv.retryPlayback()
+                        "已刷新当前播放"
+                    }
+                    "seek" -> {
+                        if (tv.catchup == null) "当前不是回看模式" else {
+                            val delta = payload.optLong("deltaMs", 0L).coerceIn(-300_000L, 300_000L)
+                            tv.controller.seekBy(delta)
+                            tv.showReplayHud()
+                            if (delta >= 0) "已快进 ${delta / 1000} 秒" else "已快退 ${-delta / 1000} 秒"
+                        }
+                    }
+                    "speed" -> {
+                        val speed = payload.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 2.0f)
+                        tv.controller.setSpeed(speed)
+                        tv.toast("播放倍速：${speed}x")
+                        "播放倍速已设为 ${speed}x"
+                    }
+                    "aspect" -> {
+                        val next = payload.optInt("value", (cfg.aspect + 1) % 5).coerceIn(0, 4)
+                        val labels = listOf("原始", "16:9", "4:3", "拉伸", "裁剪铺满")
+                        tv.edit { it.copy(aspect = next) }
+                        tv.toast("画面比例：${labels[next]}")
+                        "画面比例已切换为 ${labels[next]}"
+                    }
+                    "sleep" -> {
+                        val mins = payload.optInt("minutes", 0).coerceIn(0, 240)
+                        tv.setSleepTimerMinutes(mins)
+                        if (mins <= 0) "已关闭定时关闭" else "已设定 ${mins} 分钟后退出"
+                    }
+                    "audio_track" -> {
+                        val gIdx = payload.optInt("groupIndex", -1)
+                        val tIdx = payload.optInt("trackIndex", -1)
+                        val opt = tv.controller.audioTracks.firstOrNull { it.groupIndex == gIdx && it.trackIndex == tIdx }
+                        if (opt != null) {
+                            tv.controller.selectAudioTrack(opt)
+                            tv.toast("已切换音轨：${opt.label}")
+                            "已切换音轨：${opt.label}"
+                        } else "未找到该音轨"
+                    }
+                    "source_lang" -> {
+                        val st = tv.station
+                        val lang = payload.optString("lang", "auto")
+                        if (st == null || lang !in sourceLanguages) "无效语种" else {
+                            val pref = cfg.translation[st.key] ?: Translation()
+                            tv.edit { it.copy(translation = it.translation + (st.key to pref.copy(source = lang, detected = ""))) }
+                            tv.toast("源语言：${languageLabel(lang)}")
+                            "当前频道源语言已设为 ${languageLabel(lang)}"
+                        }
+                    }
+                    "channel_engine" -> {
+                        val st = tv.station
+                        val eng = payload.optString("engine", "").uppercase()
+                        if (st == null) "当前未播放频道" else if (eng.isEmpty()) {
+                            tv.edit { it.copy(channelEngines = it.channelEngines - st.key) }
+                            tv.toast("本频道已恢复跟随默认内核")
+                            "本频道已恢复跟随默认内核"
+                        } else {
+                            val found = availableEngines.firstOrNull { it.name == eng }
+                            if (found == null) "不支持该内核" else {
+                                tv.edit { it.copy(channelEngines = it.channelEngines + (st.key to found.name)) }
+                                tv.toast("本频道已切换至 ${found.label}")
+                                "本频道内核已设为 ${found.label}"
+                            }
+                        }
+                    }
+                    "clear_cache" -> {
+                        tv.clear()
+                        "已清除缓存与线路记忆，正在重载"
+                    }
+                    "clear_recent" -> {
+                        tv.edit { it.copy(recent = emptyList()) }
+                        tv.toast("已清空最近观看历史")
+                        "已清空最近观看历史"
+                    }
+                    "reload_catalog" -> {
+                        tv.refresh++
+                        tv.toast("正在重新拉取直播源与节目单")
+                        "正在重新拉取直播源与节目单"
+                    }
+                    "panel" -> {
+                        when (payload.optString("target")) {
+                            "channels" -> tv.openChannels(focusEpg = false)
+                            "epg" -> tv.openChannels(focusEpg = true)
+                            "quick" -> tv.panel = Panel.Quick
+                            "settings" -> tv.openSettings(0)
+                            else -> tv.panel = Panel.None
+                        }
+                        "已切换电视浮层"
+                    }
+                    else -> "已执行"
                 }
             }
         }
         onDispose {
             RemoteBridge.statusProvider = null
+            RemoteBridge.channelsProvider = null
+            RemoteBridge.epgProvider = null
+            RemoteBridge.tuneHandler = null
+            RemoteBridge.routeProbeHandler = null
             RemoteBridge.commandHandler = null
         }
     }

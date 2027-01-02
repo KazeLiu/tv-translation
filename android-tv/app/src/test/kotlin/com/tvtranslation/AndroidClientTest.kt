@@ -20,8 +20,14 @@ import com.tvtranslation.translation.backendUrl
 import com.tvtranslation.translation.languageLabel
 import com.tvtranslation.translation.shouldRememberLanguage
 import com.tvtranslation.translation.upsertCue
+import com.tvtranslation.webserver.applySettingsPatch
+import com.tvtranslation.webserver.exportBackupJson
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -263,5 +269,51 @@ class AndroidClientTest {
         assertEquals(2, progs.currentIndexAt(3999L))
         assertEquals(-1, progs.currentIndexAt(4000L))
         assertEquals("cctv1综合", normalizeChannelName("CCTV-1 综合 HD"))
+    }
+
+    @Test
+    fun remoteSettingsPatchAndBackupExport() {
+        val original = Settings(
+            playlist = "http://192.168.2.222:1905/interface.m3u?relay=2",
+            ws = "ws://192.168.1.2:18080",
+            token = "secret-token-123",
+            liveEngine = "IJK",
+            relayDelaySec = 0,
+            favorites = setOf("央视/CCTV1综合"),
+        )
+        // Updating settings without touching ws preserves existing token
+        val patchSameWs = buildJsonObject {
+            put("ws", "ws://192.168.1.2:18080")
+            put("token", "")
+            put("liveEngine", "MEDIA3")
+            put("relayDelaySec", 10)
+            put("channelLayout", 1)
+            put("bufferTimeoutSec", 14)
+            put("simplify", true)
+            put("debug", true)
+        }
+        val updated = applySettingsPatch(original, patchSameWs)
+        assertEquals("secret-token-123", updated.token)
+        assertEquals("MEDIA3", updated.liveEngine)
+        assertEquals(10, updated.relayDelaySec)
+        assertEquals(1, updated.channelLayout)
+        assertEquals(14, updated.bufferTimeoutSec)
+        assertTrue(updated.simplify)
+        assertTrue(updated.debug)
+
+        // Changing ws clears old token so credentials never leak to another host
+        val patchNewWs = buildJsonObject {
+            put("ws", "ws://192.168.1.9:18080")
+            put("token", "")
+        }
+        val switched = applySettingsPatch(original, patchNewWs)
+        assertEquals("", switched.token)
+
+        // Exported backup omits secret token and includes favorites & new engine/relay fields
+        val backup = exportBackupJson(updated)
+        assertTrue("token" !in backup)
+        assertEquals("MEDIA3", backup["liveEngine"]?.jsonPrimitive?.content)
+        assertEquals("10", backup["relayDelaySec"]?.jsonPrimitive?.content)
+        assertEquals("央视/CCTV1综合", backup["favorites"]?.jsonArray?.get(0)?.jsonPrimitive?.content)
     }
 }
