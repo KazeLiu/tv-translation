@@ -45,6 +45,7 @@ data class Broadcast(
     val source: String,
     val target: String,
     val originalOnly: Boolean,
+    val relay: LiveRelay? = null,
 )
 
 val sourceLanguages: LinkedHashMap<String, String> = linkedMapOf(
@@ -299,7 +300,11 @@ class SubtitleClient(transport: OkHttpClient) {
                                 if (channel == null) return@collectLatest
                                 val id = ++generation
                                 subtitle.value = Subtitle(
-                                    status = if (channel.source == "auto") "检测中" else "识别中",
+                                    status = when {
+                                        channel.relay != null -> "后台取流"
+                                        channel.source == "auto" -> "检测中"
+                                        else -> "识别中"
+                                    },
                                     lang = channel.source,
                                 )
                                 val command = JSONObject()
@@ -311,16 +316,22 @@ class SubtitleClient(transport: OkHttpClient) {
                                     .put("target_lang", channel.target)
                                     .put("transcribe_only", channel.originalOnly)
                                     .put("translate_partial", false)
+                                val relay = channel.relay
+                                if (relay != null) command.put("relay", relay.request())
                                 if (!socket.send(command.toString())) return@collectLatest
                                 coroutineScope {
-                                    val audio = launch(Dispatchers.Default) { channel.tap.pump(socket, id) }
-                                    for (raw in messages) {
+                                    val timed = relay?.let { kotlinx.coroutines.channels.Channel<String>(64) }
+                                    val audio = if (relay == null || timed == null) {
+                                        launch(Dispatchers.Default) { channel.tap.pump(socket, id) }
+                                    } else launch { relay.receive(backend, id, messages, timed) }
+                                    for (raw in timed ?: messages) {
                                         val event = try { JSONObject(raw) } catch (_: JSONException) { continue }
                                         if (event.optLong("generation") != id || broadcast.value !== channel) continue
                                         val prev = subtitle.value
                                         val segment = event.optLong("segment_id")
                                         val now = SystemClock.elapsedRealtime()
                                         subtitle.value = when (event.optString("type")) {
+                                            "relay.ready" -> if (relay != null) prev.copy(status = "识别中") else prev
                                             "lang.detected" -> {
                                                 val lang = event.optString("lang")
                                                 if (shouldRememberLanguage(channel.source, lang, event.optDouble("confidence"))) {
@@ -357,7 +368,7 @@ class SubtitleClient(transport: OkHttpClient) {
                                                     asr = event.optLong("asr_ms").takeIf { it > 0 } ?: prev.asr,
                                                     latency = event.optLong("translate_ms").takeIf { it > 0 }
                                                         ?: if (prev.segment == segment) prev.latency else 0L,
-                                                    audioAge = (now - event.optLong("pts_ms", now)).coerceAtLeast(0),
+                                                    audioAge = if (relay != null) 0L else (now - event.optLong("pts_ms", now)).coerceAtLeast(0),
                                                     cues = nextCues,
                                                 )
                                             }
@@ -390,6 +401,7 @@ class SubtitleClient(transport: OkHttpClient) {
                             }
                         }
                         closed.await()
+                        broadcast.value?.relay?.fail("中转连接断开")
                         session.cancelAndJoin()
                     }
                 } finally {

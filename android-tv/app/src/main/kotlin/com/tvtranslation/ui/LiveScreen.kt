@@ -68,6 +68,7 @@ class Tv(val context: Context, private val scope: CoroutineScope) {
     var catalogError by mutableStateOf("")
     var buffering by mutableStateOf(false)
     var bufferingSince by mutableLongStateOf(0L)
+    var relayStartsAt by mutableLongStateOf(0L)
     var playbackError by mutableStateOf("")
     var autoFailCount by mutableIntStateOf(0)
     var banner by mutableStateOf(false)
@@ -424,23 +425,64 @@ private fun Playback(tv: Tv, s: Settings, station: Station, route: Route, pref: 
         }
     }
 
-    // Persistent ExoPlayer + PcmTap: switching channels or toggling translation never tears down the player.
-    LiveVideo(
-        route = route,
-        playbackUrl = activeCatchup?.url ?: route.url,
+    val source = remember(station.key, pref.source) {
+        if (pref.source == "auto") pref.detected.ifEmpty { "auto" } else pref.source
+    }
+    val originalOnly = s.mode == 3
+    val preferred = s.engineFor(station.key)
+    val useRelay = pref.enabled && s.canRelay(route.url, activeCatchup != null)
+    val request = remember(client, station.key, route, tv.attempt, preferred, useRelay, source,
+        s.target, originalOnly, s.relayDelaySec, s.network) {
+        if (useRelay) LiveRelay(route.url, tv.line + 1, s.relayDelaySec * 1000) {
+            if (tv.buffering || !tv.controller.isPlaying || tv.quality.isEmpty()) -1L
+            else tv.controller.mediaClock()
+        } else null
+    }
+    val failed = request?.failure?.collectAsState()?.value
+    val relay = request?.takeIf { failed == null }
+    val endpoint = relay?.endpoint?.collectAsState()?.value
+    LaunchedEffect(request, failed) {
+        if (failed != null) tv.toast("$failed，改用电视直连")
+    }
+    LaunchedEffect(relay, endpoint) {
+        tv.relayStartsAt = if (relay != null && endpoint != null) System.currentTimeMillis() + endpoint.startupMs else 0L
+        if (relay != null && endpoint == null) {
+            tv.quality = ""
+            tv.playbackError = ""
+            tv.buffering = true
+            tv.bufferingSince = System.currentTimeMillis()
+            delay(20000)
+            relay.fail("后台取流超时")
+        }
+    }
+    val playbackRoute = if (endpoint != null) Route(endpoint.url) else route
+    val engine = preferred.forStream(activeCatchup != null, pref.enabled && relay == null, s.network, playbackRoute.url)
+    LaunchedEffect(engine, relay) {
+        tv.quality = ""
+        tv.playbackError = ""
+    }
+    if (relay == null || endpoint != null) LiveVideo(
+        engine = engine,
+        onFallback = { reason ->
+            tv.quality = ""
+            if (relay != null) relay.fail("中转播放失败") else tv.toast(reason)
+        },
+        route = playbackRoute,
+        playbackUrl = activeCatchup?.url ?: playbackRoute.url,
         isCatchup = activeCatchup != null,
         attempt = tv.attempt,
-        ua = s.ua,
+        ua = if (relay == null) s.ua else "TVTranslation/1.0",
         network = s.network,
         tap = tap,
         aspect = s.aspect,
-        timeoutMs = s.bufferTimeoutSec.coerceIn(6, 20) * 1000L,
+        timeoutMs = s.bufferTimeoutSec.coerceIn(6, 20) * 1000L + (relay?.delayMs ?: 0),
         controller = tv.controller,
         onBuffering = { isBuf ->
             if (isBuf && !tv.buffering) tv.bufferingSince = System.currentTimeMillis()
             tv.buffering = isBuf
         },
-        ready = { info ->
+        ready = { media ->
+            val info = if (relay == null) media else "中转听译 ${relay.delayMs / 1000}s · $media"
             if (tv.quality.isEmpty()) {
                 val modeTag = if (tv.catchup != null) "回看" else "播放"
                 Journal.record("$modeTag ${station.name}（线路 ${tv.line + 1}/${station.routes.size}） $info")
@@ -464,6 +506,10 @@ private fun Playback(tv: Tv, s: Settings, station: Station, route: Route, pref: 
             }
         },
         fail = { reason ->
+            if (relay != null) {
+                relay.fail("中转播放中断")
+                return@LiveVideo
+            }
             if (tv.catchup != null) {
                 Journal.record("${station.name} 回看中断：$reason")
                 tv.buffering = false
@@ -494,15 +540,11 @@ private fun Playback(tv: Tv, s: Settings, station: Station, route: Route, pref: 
         },
     )
 
-    // Reuse detected language on next tune; never reset an active ASR session just because EPG title refreshed.
-    val source = remember(station.key, pref.source) {
-        if (pref.source == "auto") pref.detected.ifEmpty { "auto" } else pref.source
-    }
-    val originalOnly = s.mode == 3
-    DisposableEffect(pref.enabled, client, station.key, source, s.target, originalOnly) {
+    // A route or engine switch owns a fresh one-use relay handle and ASR generation.
+    DisposableEffect(pref.enabled, client, station.key, source, s.target, originalOnly, engine, tv.attempt, relay) {
         if (pref.enabled) {
             client.subtitle.value = Subtitle()
-            client.broadcast.value = Broadcast(tap, station.name, currentTitle, source, s.target, originalOnly)
+            client.broadcast.value = Broadcast(tap, station.name, currentTitle, source, s.target, originalOnly, relay)
         } else {
             client.broadcast.value = null
             client.subtitle.value = Subtitle()
@@ -575,19 +617,7 @@ private fun LiveContent(s: Settings, visible: Boolean, address: String?, pin: St
                             tv.select(tv.index, cfg, (tv.line + 1) % st.routes.size)
                         }
                     }
-                    "subtitle" -> {
-                        val st = tv.station
-                        if (st != null) {
-                            val pref = cfg.translation[st.key] ?: Translation()
-                            if (!pref.enabled && (cfg.ws.isBlank() || cfg.token.isBlank())) {
-                                tv.toast("请先配置翻译服务地址与令牌")
-                            } else {
-                                val next = !pref.enabled
-                                tv.edit { it.copy(translation = it.translation + (st.key to pref.copy(enabled = next))) }
-                                tv.toast(if (next) "已开启实时翻译" else "已关闭实时翻译")
-                            }
-                        }
-                    }
+                    "subtitle" -> tv.station?.let { toggleChannelTranslation(tv, cfg, it) {} }
                     "mute" -> {
                         val m = tv.controller.toggleMute()
                         tv.toast(if (m) "已静音" else "已取消静音")

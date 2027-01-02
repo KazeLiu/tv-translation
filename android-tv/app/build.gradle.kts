@@ -5,13 +5,17 @@ plugins {
     alias(libs.plugins.serialization)
 }
 
+// libmpv needs Android 8+. Keep the standard APK compatible with older TVs.
+val withMpv = providers.gradleProperty("withMpv").orNull.toBoolean()
+
 android {
     namespace = "com.tvtranslation"
     compileSdk = 35
 
     defaultConfig {
         applicationId = "com.tvtranslation.app"
-        minSdk = 21
+        minSdk = if (withMpv) 26 else 21
+        buildConfigField("boolean", "WITH_MPV", withMpv.toString())
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
@@ -50,6 +54,9 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
+    sourceSets["main"].java.srcDir(if (withMpv) "src/mpv/kotlin" else "src/noMpv/kotlin")
+    // An x86-only FFmpeg/MPV folder would prevent loading ARM IJK under ABI translation.
+    packaging.jniLibs.excludes += setOf("**/x86/**", "**/x86_64/**")
     packaging.resources.excludes += setOf("META-INF/INDEX.LIST", "META-INF/DEPENDENCIES", "META-INF/io.netty.versions.properties")
 }
 
@@ -73,6 +80,11 @@ dependencies {
     implementation("io.ktor:ktor-server-core-jvm:${libs.versions.ktor.get()}")
     implementation("io.ktor:ktor-server-cio-jvm:${libs.versions.ktor.get()}")
     implementation("com.google.zxing:core:3.5.3")
+
+    for (artifact in listOf("java", "arm64", "armv7a")) {
+        implementation("io.github.jdpxiaoming:ijkplayer-$artifact:0.0.26")
+    }
+    if (withMpv) implementation("dev.jdtech.mpv:libmpv:0.5.1")
 
     for (module in listOf("exoplayer", "exoplayer-hls", "exoplayer-rtsp", "datasource-okhttp", "ui")) {
         implementation("androidx.media3:media3-$module:${libs.versions.media3.get()}")

@@ -54,6 +54,9 @@ data class Settings(
     val channelLayout: Int = 0, // 0 = 侧边三栏（推荐）, 1 = 底部精简横栏
     val bufferTimeoutSec: Int = 10,
     val autoNextRoute: Boolean = true,
+    val relayDelaySec: Int = 0,
+    val liveEngine: String = "IJK",
+    val channelEngines: Map<String, String> = emptyMap(),
     val boot: Boolean = false,
     val pip: Boolean = false,
     val debug: Boolean = false,

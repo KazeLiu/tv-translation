@@ -23,9 +23,11 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import com.tvtranslation.data.NetworkSettings
+import com.tvtranslation.data.PlaybackEngine
 import com.tvtranslation.data.Route
 import com.tvtranslation.data.http
 import kotlinx.coroutines.Dispatchers
@@ -47,6 +49,7 @@ data class AudioTrackOption(
 @UnstableApi
 class PlaybackController {
     internal var player: ExoPlayer? = null
+    internal var native: NativeSession? = null
     internal var currentTrackGroups: List<Tracks.Group> = emptyList()
 
     var isPlaying by mutableStateOf(true)
@@ -60,26 +63,25 @@ class PlaybackController {
     var audioTracks by mutableStateOf<List<AudioTrackOption>>(emptyList())
     var videoBitrateKbps by mutableIntStateOf(0)
 
+    fun mediaClock(): Long = native?.positionMs() ?: player?.currentPosition ?: -1L
+
     fun togglePlayPause(): Boolean {
-        val p = player ?: return isPlaying
-        val next = !p.playWhenReady
-        p.playWhenReady = next
-        isPlaying = next
-        return next
+        applyPlaying(!isPlaying)
+        return isPlaying
     }
 
     fun applyPlaying(play: Boolean) {
-        val p = player ?: return
-        p.playWhenReady = play
+        if (player == null && native == null) return
+        player?.playWhenReady = play
+        native?.play(play)
         isPlaying = play
     }
 
     fun toggleMute(): Boolean {
-        val p = player ?: return isMuted
-        val next = !isMuted
-        isMuted = next
-        p.volume = if (next) 0f else 1f
-        return next
+        isMuted = !isMuted
+        player?.volume = if (isMuted) 0f else 1f
+        native?.mute(isMuted)
+        return isMuted
     }
 
     fun seekBy(deltaMs: Long): Long {
@@ -108,6 +110,7 @@ class PlaybackController {
     }
 
     fun selectAudioTrack(option: AudioTrackOption) {
+        native?.selectAudio(option.trackIndex)
         val p = player ?: return
         val group = currentTrackGroups.getOrNull(option.groupIndex) ?: return
         val override = TrackSelectionOverride(group.mediaTrackGroup, listOf(option.trackIndex))
@@ -292,6 +295,8 @@ suspend fun probeRouteLatency(route: Route, ua: String, network: NetworkSettings
 @UnstableApi
 @Composable
 fun LiveVideo(
+    engine: PlaybackEngine,
+    onFallback: (String) -> Unit,
     route: Route,
     playbackUrl: String = route.url,
     isCatchup: Boolean = false,
@@ -306,12 +311,29 @@ fun LiveVideo(
     ready: (String) -> Unit,
     fail: (String) -> Unit,
 ) {
+    var active by remember(engine, route, playbackUrl, attempt, network, ua) { mutableStateOf(engine) }
+    val fallback: (String) -> Unit = { reason ->
+        if (active.native) {
+            onFallback("${active.label} · $reason，改用 Media3")
+            active = PlaybackEngine.MEDIA3
+        } else fail(reason)
+    }
+    val report: (String) -> Unit = { info ->
+        ready(listOf(active.label, info).filter(String::isNotBlank).joinToString(" · "))
+    }
+    if (active.native) {
+        key(active, route, attempt, ua, timeoutMs) {
+            NativeVideo(active, route, ua, aspect, timeoutMs, controller, onBuffering, report, fallback)
+        }
+        return
+    }
+    val software = active == PlaybackEngine.SOFTWARE
     val context = LocalContext.current
     var ratio by remember { mutableFloatStateOf(16f / 9f) }
     var buffering by remember { mutableStateOf(true) }
     var failedReason by remember { mutableStateOf<String?>(null) }
     val onBufferingUpdated by rememberUpdatedState(onBuffering)
-    val onReady by rememberUpdatedState(ready)
+    val onReady by rememberUpdatedState(report)
     val onFailure by rememberUpdatedState(fail)
     val catchupNow by rememberUpdatedState(isCatchup)
 
@@ -321,10 +343,16 @@ fun LiveVideo(
             isFocusableInTouchMode = false
         }
     }
-    val player = remember(tap) {
+    val player = remember(tap, software) {
         val renderers = Renderers(context, tap)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
             .setEnableDecoderFallback(true)
+        if (software) {
+            renderers.setMediaCodecSelector { mime, secure, tunneled ->
+                val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneled)
+                if (mime.startsWith("video/")) codecs.sortedByDescending { it.softwareOnly } else codecs
+            }
+        }
         ExoPlayer.Builder(context, renderers)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -340,7 +368,7 @@ fun LiveVideo(
             }
     }
 
-    var retryWithAlternateContainer by remember { mutableStateOf<(() -> Boolean)?>(null) }
+    var retryWithAlternateContainer by remember(player) { mutableStateOf<(() -> Boolean)?>(null) }
 
     DisposableEffect(player, controller) {
         controller.player = player
@@ -351,7 +379,7 @@ fun LiveVideo(
                     ratio = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
                     controller.isAudioOnly = false
                     val info = formatMediaInfo(player)
-                    if (info.isNotEmpty()) onReady(info)
+                    if (player.playbackState == Player.STATE_READY && info.isNotEmpty()) onReady(info)
                 }
             }
 
@@ -420,6 +448,28 @@ fun LiveVideo(
             player.removeListener(listener)
             if (controller.player === player) controller.player = null
             player.release()
+        }
+    }
+
+    // STATE_READY may continue while audio advances and the decoder submits no more frames.
+    // Watch rendered buffers, not player position, and only retry this route once.
+    LaunchedEffect(player, route, playbackUrl, attempt, isCatchup, timeoutMs) {
+        val watchdog = FrameWatchdog(timeoutMs)
+        while (isActive && !isCatchup) {
+            delay(1000)
+            val count = if (player.isPlaying && player.videoFormat != null) {
+                player.videoDecoderCounters?.apply { ensureUpdated() }?.renderedOutputBufferCount
+            } else null
+            if (watchdog.stalled(SystemClock.elapsedRealtime(), count)) {
+                if (!software) {
+                    onFallback("画面停滞，改用 Media3 软解")
+                    active = PlaybackEngine.SOFTWARE
+                } else {
+                    player.stop()
+                    failedReason = "视频画面停滞"
+                }
+                break
+            }
         }
     }
 
@@ -501,7 +551,7 @@ fun LiveVideo(
         prepareSource()
     }
 
-    LaunchedEffect(route, playbackUrl, attempt, buffering, failedReason, timeoutMs) {
+    LaunchedEffect(player, route, playbackUrl, attempt, buffering, failedReason, timeoutMs) {
         val reason = failedReason
         if (reason != null) {
             delay(500)
@@ -515,6 +565,11 @@ fun LiveVideo(
         }
     }
 
+    VideoSurface(surface, aspect, ratio)
+}
+
+@Composable
+internal fun VideoSurface(surface: SurfaceView, aspect: Int, ratio: Float) {
     BoxWithConstraints(
         Modifier
             .fillMaxSize()

@@ -1237,7 +1237,7 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
                 if (subtitle != null) {
                     val color = when (subtitle.status) {
                         "识别中" -> Emerald
-                        "检测中", "连接中", "离线重连" -> Gold
+                        "检测中", "连接中", "离线重连", "后台取流" -> Gold
                         else -> Coral
                     }
                     Row(
@@ -1442,15 +1442,22 @@ fun Overlay(tv: Tv, s: Settings, station: Station, subtitle: Subtitle?) {
             ) {
                 Spinner(Modifier.size(20.dp), Cyan)
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    val modeText = if (tv.catchup != null) "正在加载回看" else "正在缓冲"
+                    val remaining = ((tv.relayStartsAt - maxOf(System.currentTimeMillis(), tv.now) + 999) / 1000).coerceAtLeast(0)
+                    val modeText = when {
+                        tv.catchup != null -> "正在加载回看"
+                        remaining > 0 -> "中转听译 · 预缓冲 ${remaining}s"
+                        subtitle?.status == "后台取流" && tv.relayStartsAt == 0L -> "后台取流"
+                        else -> "正在缓冲"
+                    }
                     Label(
-                        "$modeText · ${station.name}" + if (elapsedSec >= 2) " (${elapsedSec}s)" else "",
+                        "$modeText · ${station.name}" + if (remaining == 0L && elapsedSec >= 2) " (${elapsedSec}s)" else "",
                         size = 14,
                         weight = FontWeight.Medium,
                     )
                     Label(
                         "线路 ${tv.line + 1}/${station.routes.size}" +
-                            (tv.route?.displayLabel?.takeIf(String::isNotBlank)?.let { " · $it" } ?: ""),
+                            if (tv.relayStartsAt > 0L) " · 直播延迟约 ${s.relayDelaySec} 秒"
+                            else (tv.route?.displayLabel?.takeIf(String::isNotBlank)?.let { " · $it" } ?: ""),
                         size = 11,
                         color = Muted,
                     )

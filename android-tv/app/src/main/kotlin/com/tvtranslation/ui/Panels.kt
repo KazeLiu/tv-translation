@@ -765,7 +765,8 @@ fun Channels(tv: Tv, s: Settings) {
     }
 }
 
-private fun toggleChannelTranslation(tv: Tv, s: Settings, station: Station, onRequireConfig: () -> Unit) {
+@UnstableApi
+internal fun toggleChannelTranslation(tv: Tv, s: Settings, station: Station, onRequireConfig: () -> Unit) {
     val pref = s.translation[station.key] ?: Translation()
     if (!pref.enabled && (s.ws.isBlank() || s.token.isBlank())) {
         tv.toast("请先配置翻译服务地址和访问令牌")
@@ -773,7 +774,13 @@ private fun toggleChannelTranslation(tv: Tv, s: Settings, station: Station, onRe
     } else {
         val next = !pref.enabled
         tv.edit { it.copy(translation = it.translation + (station.key to pref.copy(enabled = next))) }
-        tv.toast(if (next) "已开启实时翻译 · ${station.name}" else "已关闭实时翻译")
+        val preferred = s.engineFor(station.key)
+        val actual = preferred.forStream(tv.catchup != null, next, s.network, tv.route?.url.orEmpty())
+        tv.toast(when {
+            next && s.canRelay(tv.route?.url.orEmpty(), tv.catchup != null) -> "正在连接中转听译"
+            next -> "已开启实时翻译 · ${actual.label}"
+            else -> "已关闭实时翻译 · ${actual.label}"
+        })
     }
 }
 
@@ -833,7 +840,7 @@ fun Quick(tv: Tv, s: Settings) {
                         if (pref.enabled && sub != null) {
                             val color = when (sub.status) {
                                 "识别中" -> Emerald
-                                "检测中", "连接中", "离线重连" -> Gold
+                                "检测中", "连接中", "离线重连", "后台取流" -> Gold
                                 else -> Coral
                             }
                             val detail = buildString {
@@ -897,6 +904,27 @@ fun Quick(tv: Tv, s: Settings) {
                                     } else {
                                         tv.retryPlayback()
                                         tv.panel = Panel.None
+                                    }
+                                }
+                            }
+                            if (tv.catchup == null) {
+                                item {
+                                    val preferred = s.engineFor(station.key)
+                                    val manual = preferred != s.defaultEngine()
+                                    Chip("内核 · ${preferred.label}", selected = manual, onFocus = onActivity) {
+                                        onActivity()
+                                        val next = s.nextChannelEngine(station.key)
+                                        val choice = next.engineFor(station.key)
+                                        val actual = choice.forStream(false, pref.enabled, s.network, tv.route?.url.orEmpty())
+                                        tv.autoFailCount = 0
+                                        tv.edit { it.nextChannelEngine(station.key) }
+                                        tv.toast(when {
+                                            pref.enabled && s.canRelay(tv.route?.url.orEmpty(), false) -> "中转首选 · ${choice.label}"
+                                            actual != choice && pref.enabled -> "字幕开启中，暂用 ${actual.label}"
+                                            actual != choice -> "当前协议或代理使用 ${actual.label}"
+                                            station.key !in next.channelEngines -> "跟随默认内核 · ${choice.label}"
+                                            else -> "本频道使用 ${choice.label}"
+                                        })
                                     }
                                 }
                             }
@@ -1254,6 +1282,24 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
                                     ) { stepSource(1) }
                                 }
 
+                                fun stepRelay(delta: Int) = tv.edit {
+                                    it.copy(relayDelaySec = stepOption(listOf(0, 10, 15), it.relayDelaySec, delta))
+                                }
+                                SettingRow(
+                                    title = "中转听译",
+                                    subtitle = when (s.relayDelaySec) {
+                                        10, 15 -> "风语代拉直播，减轻电视负担。直播额外延迟约 ${s.relayDelaySec} 秒"
+                                        else -> "开字幕时将线路地址发给风语提前听译，直播约慢 10 或 15 秒"
+                                    },
+                                    value = when (s.relayDelaySec) {
+                                        10 -> "10 秒"
+                                        15 -> "15 秒"
+                                        else -> "关 · 直连"
+                                    },
+                                    onLeft = { stepRelay(-1) },
+                                    onRight = { stepRelay(1) },
+                                ) { stepRelay(1) }
+
                                 fun stepMode(delta: Int) = tv.edit { it.copy(mode = (it.mode + delta + modes.size) % modes.size) }
                                 SettingRow(
                                     title = "字幕内容",
@@ -1414,6 +1460,17 @@ fun Preferences(tv: Tv, s: Settings, address: String?, pin: String) {
                                     tv.edit { it.copy(simplify = !it.simplify) }
                                 }
 
+                                fun stepEngine(delta: Int) = tv.edit { cfg ->
+                                    val i = availableEngines.indexOf(cfg.defaultEngine())
+                                    cfg.copy(liveEngine = availableEngines[(i + delta + availableEngines.size) % availableEngines.size].name)
+                                }
+                                SettingRow(
+                                    title = "默认直播内核",
+                                    subtitle = "菜单键可单独设置频道。直连字幕、回看、代理和 HTTPS 使用 Media3",
+                                    value = s.defaultEngine().label,
+                                    onLeft = { stepEngine(-1) },
+                                    onRight = { stepEngine(1) },
+                                ) { stepEngine(1) }
                                 SettingRow(
                                     title = "播放失败自动切换备用线路",
                                     subtitle = "当前线路超时或报错时自动依次尝试同频道其他线路",
